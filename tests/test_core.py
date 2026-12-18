@@ -1,0 +1,134 @@
+import numpy as np
+import pytest
+
+from llm_clonalg import binpacking as bp
+from llm_clonalg.benchmarks import FUNCTION_IDS, _make, make_problem
+from llm_clonalg.clonalg import CLONALGConfig, clonalg
+from llm_clonalg.cost import estimate
+from llm_clonalg.experiment import make_configs, run_all
+from llm_clonalg.llm import CachedClient, MockLLM, extract_json
+from llm_clonalg.operators import (GaussianHypermutation, LLMHypermutation, mutation_intensity,
+                                   normalized_affinity, project_to_budget)
+from llm_clonalg.stats import holm, write_all_tables
+
+
+@pytest.mark.parametrize("fid", FUNCTION_IDS)
+@pytest.mark.parametrize("dim", [2, 5, 10])
+def test_optimum_is_zero(fid, dim):
+    p = make_problem(fid, dim)
+    rng = np.random.default_rng(10_000 * fid + 1)
+    xopt = rng.uniform(-4, 4, dim)
+    if fid == 8:
+        from llm_clonalg.benchmarks import random_rotation
+        random_rotation(dim, rng); random_rotation(dim, rng)
+        xopt = rng.uniform(-3, 3, dim)
+    if fid == 19:
+        from llm_clonalg.benchmarks import random_rotation
+        R = random_rotation(dim, rng)
+        xopt = R.T @ (np.full(dim, 0.5) / max(1.0, np.sqrt(dim) / 8.0))
+    assert abs(p(xopt)) < 1e-8
+    x = np.random.default_rng(1).uniform(-5, 5, dim)
+    assert p(x) > 0
+
+
+def test_affinity_and_intensity():
+    fn = normalized_affinity([3.0, 1.0, 2.0])
+    assert np.allclose(fn, [0.0, 1.0, 0.5])
+    a = mutation_intensity(fn, 3.0)
+    assert a[1] < a[2] < a[0] and np.isclose(a[0], 1.0)
+
+
+def test_projection_enforces_budget():
+    lo, hi = -5 * np.ones(4), 5 * np.ones(4)
+    parent = np.zeros(4)
+    clone = np.array([1.0, -2.0, 0.05, 0.0])
+    radius = np.full(4, 0.5)
+    out, ok = project_to_budget(parent, clone, radius, 1, lo, hi)
+    assert not ok
+    assert np.count_nonzero(out) == 1 and np.max(np.abs(out)) <= 0.5 + 1e-12
+    out2, ok2 = project_to_budget(parent, np.array([0.1, 0, 0, 0]), radius, 1, lo, hi)
+    assert ok2 and np.allclose(out2, [0.1, 0, 0, 0])
+
+
+def test_llm_operator_respects_inverse_affinity():
+    llm = MockLLM(0, violation_rate=0.5, failure_rate=0.0)
+    op = LLMHypermutation(llm, rho=3.0, r_max=0.2)
+    lo, hi = -5 * np.ones(5), 5 * np.ones(5)
+    rng = np.random.default_rng(0)
+    parents = [rng.uniform(lo, hi) for _ in range(5)]
+    fp = [1.0, 2.0, 3.0, 4.0, 5.0]
+    fn = normalized_affinity(fp)
+    ctx = {"lower": lo, "upper": hi, "memory": [(parents[0], 1.0)]}
+    clones = op(parents, fp, fn, 4, ctx, rng)
+    alpha = mutation_intensity(fn, 3.0)
+    for x, cl, a in zip(parents, clones, alpha):
+        assert len(cl) == 4
+        for c in cl:
+            assert np.max(np.abs(c - x)) <= a * 0.2 * 10 + 1e-9  # r_max=0.2 below
+    assert op.stats.queries == 1 and op.stats.proposals > 0
+    assert 0 <= op.stats.as_dict()["compliance_rate"] <= 1
+
+
+def test_llm_operator_falls_back_on_garbage():
+    class Garbage(MockLLM):
+        def complete(self, messages, meta=None, temperature=None):
+            return "not json"
+    op = LLMHypermutation(Garbage())
+    lo, hi = -5 * np.ones(3), 5 * np.ones(3)
+    rng = np.random.default_rng(0)
+    out = op([np.zeros(3)], [1.0], np.array([1.0]), 3, {"lower": lo, "upper": hi}, rng)
+    assert len(out[0]) == 3 and op.stats.failed_queries == 1 and op.stats.fallback_clones == 3
+
+
+def test_classical_clonalg_improves_sphere():
+    p = make_problem(1, 5)
+    rng = np.random.default_rng(0)
+    cfg = CLONALGConfig(max_evals=2000)
+    res = clonalg(p, lambda n, r, c: [r.uniform(p.lower, p.upper) for _ in range(n)],
+                  GaussianHypermutation(), cfg, rng, {"lower": p.lower, "upper": p.upper})
+    assert res["evals"] == 2000 and res["best_f"] < 1.0
+
+
+def test_extract_json_variants():
+    assert extract_json('```json\n{"a": 1}\n```') == {"a": 1}
+    assert extract_json('Here: {"a": [1, 2]} done') == {"a": [1, 2]}
+    with pytest.raises(ValueError):
+        extract_json("nothing")
+
+
+def test_sandbox_and_binpacking():
+    inst = bp.weibull_instances(2, 200, seed=0)
+    bf = bp.excess_percent(bp.compile_priority(bp.BEST_FIT), inst)
+    assert bf == pytest.approx(bp.excess_percent(bp.param_priority(np.eye(6)[0]), inst))
+    with pytest.raises(Exception):
+        bp.compile_priority("import os\ndef priority(item, bins):\n    return bins\n")
+    with pytest.raises(Exception):
+        bp.compile_priority("def priority(item, bins):\n    return ().__class__\n")
+    ev = bp.CodeEvaluator(inst, timeout=5, workers=1)
+    assert ev(bp.BEST_FIT) == pytest.approx(bf)
+    assert ev("def priority(item, bins):\n    while True:\n        pass\n") == float("inf")
+    assert ev("syntax error(") == float("inf")
+    ev.close()
+    assert bp.changed_lines(bp.BEST_FIT, bp.BEST_FIT) == 0
+    assert bp.changed_lines(bp.BEST_FIT, bp.WORST_FIT) >= 1
+
+
+def test_holm():
+    assert np.allclose(holm([0.01, 0.04, 0.03]), [0.03, 0.06, 0.06])
+
+
+def test_cost_estimate_positive():
+    c, b = make_configs("pilot")
+    rows = estimate(c, b, "gpt-4o-mini")
+    assert rows[-1]["cost_usd"] > 0 and rows[-1]["queries"] > 0
+
+
+def test_pipeline_smoke(tmp_path):
+    c, b = make_configs("smoke")
+    llm = CachedClient(MockLLM(0), str(tmp_path / "cache.jsonl"))
+    runs = run_all(str(tmp_path), c, b, llm, workers=2, progress=False)
+    assert len(runs) == len(c.algorithms) * 2 * 2 + 4 + 2
+    files = write_all_tables(runs, str(tmp_path / "tables"), c, b)
+    assert all((tmp_path / "tables" / f.split("/")[-1]).exists() for f in files)
+    again = run_all(str(tmp_path), c, b, llm, workers=2, progress=False)
+    assert len(again) == len(runs)  # resume: nothing re-run

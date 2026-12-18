@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm-clonalg"
+version = "0.1.0"
+description = "Clonal selection (CLONALG) with a large language model as the hypermutation operator"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "Leandro de Castro"}]
+dependencies = ["numpy>=1.23", "scipy>=1.9", "pandas>=1.5", "matplotlib>=3.6", "openai>=1.40", "tqdm"]
+
+[project.optional-dependencies]
+dev = ["pytest", "nbformat", "nbconvert", "ipykernel"]
+coco = ["coco-experiment"]
+
+[tool.setuptools]
+packages = ["llm_clonalg"]
