@@ -1,0 +1,408 @@
+% LLM-CLONALG manuscript, IEEE Transactions on Evolutionary Computation format.
+% Tables in tables/*.tex and figures in figures/*.pdf are written by
+% notebooks/LLM_CLONALG_experiments.ipynb. Until the notebook is run, the
+% tables show \pending and the figures show a framed placeholder.
+\documentclass[journal]{IEEEtran}
+
+\usepackage[cmex10]{amsmath}
+\usepackage{amssymb}
+\usepackage{cite}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+% ---------------------------------------------------------------------
+% Placeholders: remove these macros once every result is in.
+\newcommand{\pending}{\textcolor{red}{[--]}}
+\newcommand{\result}[1]{\textcolor{red}{[RESULT: #1]}}
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+\newcommand{\figplaceholder}[2]{%
+  \IfFileExists{#1}{\includegraphics[width=#2]{#1}}{%
+    \fbox{\parbox[c][3.2cm][c]{#2}{\centering\textcolor{red}{[FIGURE: \detokenize{#1}, produced by the notebook]}}}}}
+% ---------------------------------------------------------------------
+
+\newcommand{\x}{\mathbf{x}}
+\newcommand{\lb}{\mathbf{l}}
+\newcommand{\ub}{\mathbf{u}}
+\newcommand{\rr}{\mathbf{r}}
+
+\begin{document}
+
+\title{LLM-CLONALG: Clonal Selection with a Large Language Model as the Hypermutation Operator}
+
+\author{Leandro~N.~de~Castro% \todo{add IEEE membership grade if applicable}
+\thanks{L. N. de Castro is with \todo{AFFILIATION, ADDRESS} (e-mail: \todo{EMAIL}).}%
+\thanks{Code, notebook, raw results, and prompts: \url{https://github.com/lndecastro/llm-clonalg}.}}
+
+\markboth{IEEE Transactions on Evolutionary Computation}{de Castro: LLM-CLONALG}
+
+\maketitle
+
+\begin{abstract}
+The clonal selection algorithm (CLONALG) is an artificial immune system in which the antibodies that best recognize an antigen proliferate and undergo hypermutation at a rate inversely proportional to their affinity. Large language models (LLMs) have recently been used as variation operators in evolutionary algorithms. However, they have not been placed inside the affinity maturation loop of an immune algorithm, and existing LLM-based optimizers give the model no explicit control over how far a new solution may move from its parent. In this paper, we propose LLM-CLONALG, a clonal selection algorithm in which an LLM acts as the hypermutation operator. The inverse-affinity law of CLONALG is translated into an explicit edit budget written in the prompt: high-affinity antibodies may change few variables by small amounts, whereas low-affinity antibodies may make large, exploratory edits. Proposals that violate the budget are projected back onto it, so the law holds exactly, and the fraction of compliant proposals becomes a measurable property of the model. LLM-CLONALG is evaluated on eight functions of the BBOB testbed in 5 and 10 dimensions and on the automatic design of online bin packing heuristics. It is compared with classical CLONALG, a real-coded genetic algorithm, and LMEA over 30 independent runs, under equal evaluation budgets and, for the LLM-based methods, equal numbers of LLM queries. \result{one sentence with the main quantitative finding, e.g., number of problems on which LLM-CLONALG is significantly better than each baseline, and the test-set excess bins of the best evolved heuristic}. The results indicate that immune principles offer a principled way to control the variation produced by language models.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Artificial immune systems, clonal selection, CLONALG, hypermutation, large language models, evolutionary computation, black-box optimization, automatic heuristic design.
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+\label{sec:intro}
+
+\IEEEPARstart{A}{rtificial} immune systems (AIS) are computational systems inspired by theoretical immunology and by observed immune functions, principles, and mechanisms, and applied to problem solving \cite{deCastroTimmis2002book}. Among them, the clonal selection algorithm (CLONALG) \cite{deCastro2002clonalg} builds on the clonal selection theory of acquired immunity \cite{Burnet1959}. When an antigen invades the organism, the B cells whose receptors recognize it best are selected to proliferate; their clones then undergo somatic hypermutation at a rate inversely proportional to their affinity, and the improved cells are retained as memory. CLONALG transfers these ideas to pattern recognition and optimization: candidate solutions are antibodies, the objective function defines their affinity, and new solutions are produced by cloning and affinity-dependent mutation.
+
+Over the last few years, there has been increasing interest in the use of large language models (LLMs) as components of evolutionary algorithms \cite{Wu2025survey,Liu2026survey}. In evolution through large models (ELM) \cite{Lehman2024elm}, an LLM trained on code proposes mutations of programs; in language model crossover (LMX) \cite{Meyerson2024lmx}, a few parents are written in a prompt and the model is asked for offspring; in LMEA \cite{Liu2024lmea} and OPRO \cite{Yang2024opro}, the model receives the current population or trajectory of solutions with their scores and generates new candidates. Program search methods such as FunSearch \cite{RomeraParedes2024funsearch}, EoH \cite{Liu2024eoh}, ReEvo \cite{Ye2024reevo}, LLaMEA \cite{vanStein2025llamea}, and AlphaEvolve \cite{Novikov2025alphaevolve} use the same principle to discover heuristics and algorithms. In all these approaches, the LLM replaces hand-designed variation operators, and its output is filtered by selection.
+
+Two gaps motivate the present work. First, the immune approach to search has remained outside this movement. Recent works that combine LLMs with immunology use the immune system as a metaphor for model safety, for instance by detecting jailbreak prompts with an immune memory \cite{Leng2025imag} or by rejecting out-of-distribution inputs with generated ``semantic antibodies'' \cite{Fang2026immunovlm}. None of them places an LLM inside the affinity maturation loop of an immune algorithm. Second, current LLM-based optimizers give the model no explicit control over the size of its variations. An LMEA prompt, for example, asks the model to select parents, recombine, and mutate them, but leaves the strength of the mutation implicit. In contrast, CLONALG has always prescribed this quantity: the hypermutation rate of each antibody decreases with its affinity, which balances local refinement of good solutions with exploration around poor ones \cite{deCastro2002clonalg}.
+
+In this paper, we propose LLM-CLONALG, a clonal selection algorithm in which an LLM acts as the hypermutation operator. The main contributions are as follows:
+\begin{enumerate}
+\item \emph{An immune algorithm with an LLM as its variation operator.} The model receives the antibodies selected for cloning, their affinities, and the memory of the best solutions found so far, which serves as few-shot context in the style of LMX \cite{Meyerson2024lmx}, and it returns the clones.
+\item \emph{An affinity-scaled edit budget.} The inverse-affinity law of CLONALG is written in the prompt as a budget on the number of variables (or lines of code) that each clone may change and on the size of each change. A projection step enforces the budget, so the law holds exactly regardless of the model's behavior, and the fraction of proposals that respect it (the budget compliance) is measured.
+\item \emph{A controlled evaluation.} LLM-CLONALG is compared with classical CLONALG, a real-coded genetic algorithm (GA), and LMEA on eight BBOB functions \cite{Hansen2009bbobfun} and on the design of online bin packing heuristics \cite{RomeraParedes2024funsearch}, under equal numbers of objective function evaluations and, for the two LLM-based methods, equal numbers of LLM queries. An ablation isolates the contribution of the affinity-scaled budget.
+\item \emph{An open implementation.} A Python package and a Colab notebook reproduce every table and figure of the paper. They also report the number of queries and tokens used and estimate the monetary cost of each experiment in advance.
+\end{enumerate}
+
+It is not our goal to show that LLMs are the best tool for continuous black-box optimization, a field in which mature methods are hard to beat, but to show that an immune principle can discipline the variation produced by a language model and that this discipline can be measured. The low evaluation budgets adopted here reflect the setting in which LLM-based operators are most likely to be useful, namely expensive problems in which each evaluation costs far more than a query.
+
+This paper is organized as follows. Section~\ref{sec:background} reviews clonal selection, CLONALG, and the use of LLMs as variation operators. Section~\ref{sec:method} introduces LLM-CLONALG, its edit budget, and its prompts. Section~\ref{sec:setup} describes the benchmarks, baselines, budgets, and statistical procedures. Section~\ref{sec:results} presents the results, and Section~\ref{sec:discussion} discusses theoretical and practical aspects of the approach, including its scope and limitations. The paper is concluded in Section~\ref{sec:conclusion}.
+
+% =====================================================================
+\section{Background}
+\label{sec:background}
+
+This section introduces the biological and computational ideas on which LLM-CLONALG is built: the clonal selection principle and CLONALG, and the main approaches that use LLMs as variation operators in evolutionary computation.
+
+\subsection{Clonal Selection and CLONALG}
+
+The clonal selection principle explains how the adaptive immune system responds to an antigen \cite{Burnet1959,deCastroTimmis2002book}. Only the lymphocytes whose receptors recognize the antigen are stimulated; these cells proliferate (clonal expansion) and their progeny mutate at high rates (somatic hypermutation). Mutation and selection together increase the average affinity of the antibodies over time, a process known as affinity maturation. Two features of this process are central to its computational use. First, the proliferation rate is proportional to affinity, so good solutions receive more offspring. Second, the mutation rate is inversely proportional to affinity, so cells that already fit the antigen well are only fine-tuned, whereas poor cells are changed drastically \cite{deCastro2002clonalg}.
+
+CLONALG \cite{deCastro2002clonalg} implements these features for learning and optimization. In its optimization version, a population of $N$ antibodies is evaluated; the $n$ best are selected and cloned; each clone is mutated with an intensity $\alpha=\exp(-\rho \bar f)$, where $\bar f\in[0,1]$ is the normalized affinity of its parent and $\rho$ controls the decay; the best clone of each parent replaces it if it is better; and the $d$ worst antibodies are replaced by new random ones (receptor editing), which maintains diversity. CLONALG and its descendants, such as the opt-aiNet network for multimodal optimization \cite{deCastroTimmis2002optainet}, became standard algorithms in the AIS literature \cite{Garrett2005,Timmis2008theory}.
+
+\subsection{LLMs as Variation Operators}
+
+An LLM is a neural network trained on large text corpora to predict the next token of a sequence; once trained, it can perform new tasks from instructions and a few examples written in its input, a capability known as in-context learning \cite{Brown2020}. This capability allows an LLM to act as a variation operator without any training. The existing approaches can be grouped into three categories:
+(1) \emph{mutation and crossover of programs}, in which the model edits or recombines code, as in ELM \cite{Lehman2024elm}, LMX \cite{Meyerson2024lmx}, FunSearch \cite{RomeraParedes2024funsearch}, EoH \cite{Liu2024eoh}, ReEvo \cite{Ye2024reevo}, LLaMEA \cite{vanStein2025llamea}, and AlphaEvolve \cite{Novikov2025alphaevolve};
+(2) \emph{direct optimization from scored examples}, in which the model receives solutions with their objective values and proposes new solutions, as in OPRO \cite{Yang2024opro} and LMEA \cite{Liu2024lmea}; and
+(3) \emph{models as optimizers of continuous vectors}, in which the model plays the role of a classical strategy, as in the use of LLMs as evolution strategies \cite{Lange2024les}.
+Comprehensive surveys of these and related works are available in \cite{Wu2025survey,Liu2026survey}.
+
+LMEA \cite{Liu2024lmea} is the closest baseline to the present work. In each generation, its prompt lists the current population with the fitness of each solution and asks the model to select parents, to apply crossover and mutation, and to return new solutions. The best solutions of the union of parents and offspring survive, and the sampling temperature increases when the best solution stagnates. Selection, recombination, and mutation are thus all delegated to the model, whose behavior is guided only by natural-language instructions. LLM-CLONALG takes the opposite design decision: selection, cloning, and replacement remain immune mechanisms under algorithmic control, and only hypermutation is delegated to the model, under an explicit budget.
+
+% =====================================================================
+\section{LLM-CLONALG}
+\label{sec:method}
+
+This section introduces LLM-CLONALG. It starts with an overview of the algorithm, then explains how the inverse-affinity law is turned into an edit budget, how the prompt is built, and how the budget is enforced. It closes with the extension to program antibodies and an analysis of the number of LLM queries.
+
+\subsection{Overview}
+
+LLM-CLONALG keeps the structure of CLONALG \cite{deCastro2002clonalg} and replaces only its hypermutation operator (Fig.~\ref{fig:overview} and Algorithm~\ref{alg:llmclonalg}). Consider the minimization of $f:\Omega\to\mathbb{R}$ with $\Omega=[\lb,\ub]\subset\mathbb{R}^D$. The algorithm proceeds as follows:
+\begin{enumerate}
+\item \emph{Initialization:} create a population $P$ of $N$ antibodies sampled uniformly in $\Omega$, evaluate them, and store the best solutions found in a memory $M$ of size $m$.
+\item \emph{Selection:} select the $n$ antibodies of highest affinity (lowest $f$).
+\item \emph{Edit budget:} compute the normalized affinity and the mutation intensity of each selected antibody, and turn the intensity into an edit budget (Section~\ref{sec:budget}).
+\item \emph{LLM hypermutation:} write the memory, the selected antibodies, and their budgets in one prompt, and ask the LLM for $N_c$ clones of each antibody (Section~\ref{sec:prompt}).
+\item \emph{Budget enforcement:} project every proposed clone onto the budget of its parent and fill missing clones with Gaussian hypermutation (Section~\ref{sec:enforce}).
+\item \emph{Re-selection:} evaluate the clones; the best clone of each parent replaces it if it is better, and the memory is updated.
+\item \emph{Receptor editing:} replace the $d$ antibodies of lowest affinity with new random antibodies.
+\item \emph{Termination:} repeat Steps 2 to 7 until the evaluation budget $E_{\max}$ is exhausted.
+\end{enumerate}
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[node distance=4mm and 4mm, font=\scriptsize,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=7mm, text width=2.05cm, fill=white},
+  llm/.style={box, fill=blue!8, draw=blue!60!black, thick},
+  arr/.style={-{Stealth[length=1.6mm]}, thick}]
+\node[box] (pop) {Population $P$\\(antibodies)};
+\node[box, right=of pop] (sel) {Select $n$ best};
+\node[box, right=of sel] (bud) {Budget $\alpha_i$\\$\rightarrow(k_i,\rr_i)$};
+\node[llm, below=of bud] (llm) {LLM hypermutation\\(prompt with memory)};
+\node[box, left=of llm] (proj) {Projection onto\\budget, fallback};
+\node[box, left=of proj] (eval) {Evaluate clones,\\re-select, editing};
+\node[box, below=of llm, text width=2.05cm] (mem) {Memory $M$\\(best solutions)};
+\draw[arr] (pop) -- (sel);
+\draw[arr] (sel) -- (bud);
+\draw[arr] (bud) -- (llm);
+\draw[arr] (llm) -- (proj);
+\draw[arr] (proj) -- (eval);
+\draw[arr] (eval) -- (pop);
+\draw[arr] (mem) -- (llm);
+\draw[arr] (eval) |- (mem);
+\end{tikzpicture}
+\caption{LLM-CLONALG. Selection, cloning, re-selection, and receptor editing follow CLONALG; the LLM performs hypermutation under an affinity-scaled edit budget, using the memory of the best solutions as in-context examples.}
+\label{fig:overview}
+\end{figure}
+
+\begin{algorithm}[!t]
+\caption{LLM-CLONALG}
+\label{alg:llmclonalg}
+\small
+\begin{algorithmic}[1]
+\Require $f$, $\Omega=[\lb,\ub]$, $N$, $n$, $N_c$, $d$, $\rho$, $r_{\max}$, $m$, $E_{\max}$, LLM
+\State $P \gets N$ antibodies sampled uniformly in $\Omega$; evaluate $P$; $M \gets$ best $m$ of $P$
+\While{evaluations $< E_{\max}$}
+  \State $S \gets$ the $n$ antibodies of $P$ with lowest $f$
+  \ForAll{$\x_i\in S$} \Comment{edit budget, Eqs.~(\ref{eq:norm})--(\ref{eq:budget})}
+    \State $\bar f_i \gets (f_{\max}-f(\x_i))/(f_{\max}-f_{\min})$; \ $\alpha_i \gets e^{-\rho \bar f_i}$
+    \State $\rr_i \gets \alpha_i r_{\max}(\ub-\lb)$; \ $k_i \gets \lceil \alpha_i D\rceil$
+  \EndFor
+  \State $C \gets \mathrm{LLM}(\mathrm{prompt}(M, \{(\x_i, f(\x_i), k_i, \rr_i)\}_{i\in S}, N_c))$
+  \ForAll{$\x_i\in S$}
+    \State $C_i \gets \{\Pi_i(\mathbf{c}) : \mathbf{c}\in C_i\}$ \Comment{projection, Eq.~(\ref{eq:proj})}
+    \State fill $C_i$ up to $N_c$ clones with Gaussian hypermutation
+    \State evaluate $C_i$; $\mathbf{c}^* \gets \arg\min_{\mathbf{c}\in C_i} f(\mathbf{c})$
+    \If{$f(\mathbf{c}^*) < f(\x_i)$} $\x_i \gets \mathbf{c}^*$ \EndIf
+  \EndFor
+  \State update $M$; replace the $d$ worst antibodies of $P$ by random ones
+\EndWhile
+\State \Return best solution found
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{From the Inverse-Affinity Law to an Edit Budget}
+\label{sec:budget}
+
+In CLONALG, the normalized affinity of antibody $i$ in the current population is
+\begin{equation}
+\bar f_i = \frac{f_{\max}-f(\x_i)}{f_{\max}-f_{\min}}\in[0,1],
+\label{eq:norm}
+\end{equation}
+where $f_{\max}$ and $f_{\min}$ are the largest and smallest objective values in the population, so the best antibody has $\bar f_i=1$. The mutation intensity is
+\begin{equation}
+\alpha_i = \exp(-\rho\,\bar f_i)\in[e^{-\rho},1],
+\label{eq:alpha}
+\end{equation}
+which decreases with affinity \cite{deCastro2002clonalg}. In the classical operator used here as a baseline, each clone is $\mathbf{c}=\x_i+\alpha_i\sigma_{\max}(\ub-\lb)\odot\mathbf{z}$, with $\mathbf{z}\sim\mathcal{N}(\mathbf{0},\mathbf{I})$ and $\odot$ the elementwise product.
+
+An LLM cannot sample from a prescribed distribution, but it can follow an explicit constraint. LLM-CLONALG therefore turns $\alpha_i$ into an edit budget with two components: a radius and a sparsity level,
+\begin{equation}
+\rr_i = \alpha_i\, r_{\max}\,(\ub-\lb), \qquad k_i=\lceil \alpha_i D\rceil .
+\label{eq:budget}
+\end{equation}
+A clone $\mathbf{c}$ of $\x_i$ respects the budget if it belongs to the set
+\begin{equation}
+\mathcal{E}_i=\big\{\mathbf{c}\in\Omega : |c_j-x_{ij}|\le r_{ij}\ \forall j,\ \ \|\mathbf{c}-\x_i\|_0\le k_i\big\},
+\label{eq:edit}
+\end{equation}
+that is, it changes at most $k_i$ of the $D$ variables, and no variable by more than $r_{ij}$. The best antibody of the population may thus change only $\lceil e^{-\rho}D\rceil$ variables within a small radius, whereas the worst selected antibodies may change all variables within a radius of $r_{\max}$ times the range. The radius plays the role of the step size of the Gaussian operator, and the sparsity level plays the role of a per-variable mutation probability; both scale with the same intensity $\alpha_i$.
+
+\subsection{Prompt Design}
+\label{sec:prompt}
+
+The prompt has four parts, all written in plain text (the exact templates are in the repository):
+(1) a system message stating that the model is the hypermutation operator of a clonal selection algorithm that minimizes an unknown black-box function, and that it only sees evaluated points;
+(2) the problem description, namely the dimension, the bounds, and the number of evaluations already used;
+(3) the memory $M$, that is, the $m$ best solutions found so far with their objective values, sorted from best to worst; and
+(4) the antibodies selected for cloning, each with its objective value, its rank, and its budget in words (for example, ``change at most 2 of the 10 coordinates, each by at most 0.2500'').
+The instruction asks for $N_c$ distinct clones per antibody that respect the budget and that the model expects to improve on the parent, and suggests that the model infer promising directions from the memory, such as coordinates on which the best solutions agree. The answer must be a JSON object that maps each antibody to its list of clones, and coordinates are rounded to four decimals.
+
+The memory plays the role of the few-shot examples of LMX \cite{Meyerson2024lmx}: it gives the model evidence about the landscape that a single parent cannot provide. In immunological terms, it corresponds to the memory cells that bias the secondary response \cite{deCastroTimmis2002book}. All selected antibodies are written in the same prompt, so one LLM query produces the $nN_c$ clones of a generation.
+
+\subsection{Budget Enforcement, Compliance, and Fallback}
+\label{sec:enforce}
+
+The model may ignore the budget. Each proposed clone is therefore projected onto $\mathcal{E}_i$ by the operator
+\begin{equation}
+\Pi_i(\mathbf{c}) = \mathrm{clip}_\Omega\!\Big(\x_i + \mathrm{top}_{k_i}\big(\mathrm{clip}_{[-\rr_i,\rr_i]}(\mathbf{c}-\x_i)\big)\Big),
+\label{eq:proj}
+\end{equation}
+where $\mathrm{clip}$ truncates each component to the given interval and $\mathrm{top}_{k}$ keeps the $k$ components with the largest change relative to $\rr_i$ and sets the others to zero. A proposal is called \emph{compliant} if $\Pi_i(\mathbf{c})=\mathbf{c}$. The compliance rate, the fraction of compliant proposals, measures how well the model follows the immune constraint, and it is reported for every experiment. Projection guarantees that the inverse-affinity law holds exactly, whatever the model does; the ablation LLM-CLONALG-fixed, described in Section~\ref{sec:setup}, removes the dependence of the budget on affinity while keeping everything else.
+
+Two safeguards keep the algorithm running when the model fails. If the answer cannot be parsed, or if an antibody receives fewer than $N_c$ distinct valid clones, the missing clones are generated by Gaussian hypermutation with the same intensity $\alpha_i$; and clones identical to their parent are discarded. The number of clones produced by this fallback is logged, so that the contribution of the LLM can be separated from that of the classical operator.
+
+\subsection{Program Antibodies}
+\label{sec:programs}
+
+The same algorithm applies when antibodies are programs. In the bin packing task of Section~\ref{sec:setup}, an antibody is the source code of a Python function \texttt{priority(item, bins)}, as in FunSearch \cite{RomeraParedes2024funsearch} and EoH \cite{Liu2024eoh}. The edit budget becomes a maximum number of changed lines,
+\begin{equation}
+L_i=\max\big(1,\lceil \alpha_i L_{\max}\rceil\big),
+\label{eq:lines}
+\end{equation}
+measured by a line-based difference between parent and clone. A program cannot be projected onto a budget, so clones that change more than $L_i$ lines are discarded without evaluation; the compliance rate is logged as before. The initial population contains the best fit heuristic and $N-1$ heuristics written by the model, and receptor editing asks the model for $d$ new heuristics. Programs are executed in separate processes, with a restricted set of built-in functions, only \texttt{numpy} and \texttt{math} as importable modules, and a time limit.
+
+\subsection{Number of Queries}
+
+Each generation of LLM-CLONALG performs one LLM query and $nN_c+d$ evaluations. With $E_{\max}$ evaluations, the number of queries per run is therefore $\lceil (E_{\max}-N)/(nN_c+d)\rceil$, which equals 45 for the continuous settings of Table~\ref{tab:params}. For program antibodies, receptor editing requires a second query per generation. The query cost thus grows with the number of generations, not with the number of clones, which keeps the method affordable when evaluations are expensive.
+
+% =====================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+
+This section describes the benchmark problems, the algorithms and their parameters, the budgets that make the comparison fair, and the statistical procedures.
+
+\subsection{Continuous Benchmark Functions}
+
+Eight functions of the noiseless BBOB testbed \cite{Hansen2009bbobfun,Hansen2021coco} were chosen to cover the main landscape features: $f_1$ (sphere, separable), $f_2$ (separable ellipsoid with condition number $10^6$), $f_3$ (separable Rastrigin, multimodal), $f_8$ (Rosenbrock, non-separable valley), $f_{10}$ (rotated ellipsoid), $f_{15}$ (rotated Rastrigin), $f_{17}$ (Schaffers F7), and $f_{19}$ (composite Griewank-Rosenbrock). The implementation follows the BBOB definitions, including the oscillation, asymmetry, and conditioning transformations, with two simplifications: the optimal value is $f^*=0$ and the optimum and rotation matrices are drawn from a fixed random seed (instance 1). The error $f(\x_{\mathrm{best}})-f^*$ is thus directly observable. The domain is $[-5,5]^D$, and $D\in\{5,10\}$.
+
+\subsection{Heuristic Design for Online Bin Packing}
+
+In online bin packing, items arrive one at a time and must be placed immediately into bins of capacity 100; the goal is to use as few bins as possible. A heuristic scores every bin that can still receive the current item, and the item goes to the bin with the highest score \cite{RomeraParedes2024funsearch}. Item sizes follow the Weibull distribution of Casti\~neiras et al.\ \cite{Castineiras2012weibull}, with shape 3, scale 45, and integer sizes in $[1,100]$. The fitness of a heuristic is the mean excess number of bins, in percent, over the lower bound $\lceil\sum_j s_j/100\rceil$. Heuristics are evolved on five training instances of 500 items, and the best heuristic of each run is evaluated on five unseen test instances of 5000 items. The classical algorithms cannot edit programs; they evolve the six weights $\mathbf{w}\in[-1,1]^6$ of a linear priority over hand-crafted features (remaining space, its square, current free space, item-to-space ratio, a near-perfect-fit bonus, and whether the bin is already open), a family that contains best fit.
+
+\subsection{Algorithms and Parameters}
+
+Five algorithms were compared on the continuous problems:
+(1) \emph{LLM-CLONALG}, as described in Section~\ref{sec:method};
+(2) \emph{LLM-CLONALG-fixed}, an ablation in which every antibody receives the same budget, obtained with $\alpha_i=0.5$;
+(3) \emph{CLONALG} with Gaussian hypermutation;
+(4) a real-coded \emph{GA} with binary tournament selection, simulated binary crossover \cite{Deb1995sbx}, polynomial mutation, and elitism; and
+(5) \emph{LMEA} \cite{Liu2024lmea}, adapted from permutations to real vectors by changing only the problem description in its prompt.
+For bin packing, LLM-CLONALG and LMEA evolve programs, whereas CLONALG and the GA evolve the weights of the linear priority; best fit and first fit are reported as references. Table~\ref{tab:params} lists the parameters. The values of $\rho$ and $\sigma_{\max}$ were chosen in a preliminary study of classical CLONALG (eight runs on $f_1$, $f_3$, $f_8$, and $f_{15}$ with $D=10$), and were then used unchanged in LLM-CLONALG, with $r_{\max}=\sigma_{\max}$; this choice favors the baseline, not the proposed method. The LLM was \todo{MODEL NAME AND VERSION, e.g., gpt-4o-mini-2024-07-18}, accessed through the OpenAI API with temperature 1.0.
+
+\begin{table}[!t]
+\centering
+\caption{Parameters of the algorithms.}
+\label{tab:params}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+Algorithm & Continuous problems & Bin packing \\
+\midrule
+CLONALG family & $N=10$, $n=5$, $N_c=4$, $d=2$ & $N=8$, $n=4$, $N_c=2$, $d=1$ \\
+ & $\rho=3$, $\sigma_{\max}=r_{\max}=0.5$ & $\rho=3$, $L_{\max}=12$, $\sigma_{\max}=0.2$ \\
+ & memory $m=5$ & memory $m=2$ \\
+LLM-CLONALG-fixed & $\alpha_i=0.5$ for all $i$ & -- \\
+GA & pop.\ 20, $p_c=0.9$, $\eta_c=15$, & pop.\ 8, same operators \\
+ & $p_m=1/D$, $\eta_m=20$, 1 elite & \\
+LMEA & pop.\ 10, 22 offspring/query, & pop.\ 8, 9 offspring/query, \\
+ & $T_0=1$, $+0.1$ after 4 stalls & $T_0=1$, $+0.1$ after 3 stalls \\
+\midrule
+Budget & $E_{\max}=1000$ evaluations & $E_{\max}=200$ evaluations \\
+Runs & 30 & 30 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Fair Budgets}
+
+All algorithms receive the same number of objective function evaluations, $E_{\max}$, and every run of every algorithm starts from its own seed, shared by all algorithms. The two LLM-based methods also receive the same number of queries: LMEA generates 22 offspring per query on the continuous problems, which equals the $nN_c+d=22$ evaluations of one LLM-CLONALG generation, so both perform 45 queries per run. The LMEA patience of four generations keeps the ratio of the original paper (20 of 250 generations) \cite{Liu2024lmea}. Cached LLM responses guarantee that the two LLM methods start the bin packing runs from the same initial population.
+
+\subsection{Statistical Analysis}
+
+Each configuration was run 30 times. For every problem, LLM-CLONALG was compared with each other algorithm by the two-sided Wilcoxon rank-sum test \cite{Wilcoxon1945}, with Holm's correction \cite{Holm1979} over the comparisons of that problem and a significance level of 0.05. Across problems, the Friedman test \cite{Friedman1937} was applied to the mean errors, followed by Holm's post-hoc procedure with LLM-CLONALG as the control, as recommended in \cite{Derrac2011}.
+
+\subsection{Reproducibility and Cost}
+
+The package and the notebook in the repository reproduce every table and figure. Before any paid call, the notebook estimates the number of queries, tokens, and the cost of the chosen configuration. With the prices published by OpenAI in December 2026, the complete set of experiments (66{,}840 queries) was estimated to cost about 51 USD with \texttt{gpt-4o-mini}, and a pilot configuration about 1.2 USD. Every response is cached, so a run can be interrupted and resumed, and the results can be recomputed without new queries. The actual cost was \result{actual number of queries, tokens, and USD from notebook cell 7}.
+
+% =====================================================================
+\section{Results}
+\label{sec:results}
+
+This section presents the results on the continuous problems, examines whether the inverse-affinity law is followed by the model, isolates the effect of the budget through the ablation, and reports the bin packing results and the LLM usage.
+
+\subsection{Continuous Problems}
+
+Tables~\ref{tab:cont_d5} and~\ref{tab:cont_d10} report the mean and standard deviation of the error after 1000 evaluations for $D=5$ and $D=10$, together with the outcome of the pairwise tests, and Table~\ref{tab:friedman} summarizes the Friedman ranks. Fig.~\ref{fig:convergence} shows the median convergence curves for $D=10$.
+
+\result{Describe Tables~\ref{tab:cont_d5}--\ref{tab:friedman} sentence by sentence: (i) on which functions LLM-CLONALG is significantly better or worse than CLONALG, GA, and LMEA (win/tie/loss counts in the last row of each table); (ii) whether the advantage, if any, is larger on unimodal ($f_1$, $f_2$, $f_{10}$), valley ($f_8$), or multimodal ($f_3$, $f_{15}$, $f_{17}$, $f_{19}$) functions; (iii) how the gaps change from $D=5$ to $D=10$; (iv) the Friedman $p$-value and the algorithms that differ significantly from LLM-CLONALG after Holm's correction.}
+
+\input{tables/continuous_d5}
+\input{tables/continuous_d10}
+\input{tables/friedman}
+
+\begin{figure*}[!t]
+\centering
+\figplaceholder{figures/convergence_d10.pdf}{0.98\textwidth}
+\caption{Median error of the best solution versus the number of evaluations on the eight functions with $D=10$ (30 runs); shaded areas show the interquartile range.}
+\label{fig:convergence}
+\end{figure*}
+
+\subsection{Is the Inverse-Affinity Law Followed?}
+
+Fig.~\ref{fig:budget} relates the size of each edit, measured as the largest change of a variable relative to its range, to the mutation intensity $\alpha$ of the parent. For classical CLONALG, the relation is built into the Gaussian operator. For LLM-CLONALG, it results from the prompt and the projection, and the compliance rate in Table~\ref{tab:usage} shows how much of it comes from the model itself.
+
+\result{Report the compliance rate of LLM-CLONALG on continuous problems, whether compliance differs between small budgets (high affinity) and large budgets (low affinity), whether the model uses the whole radius or makes smaller edits than allowed (slope of the median line in Fig.~\ref{fig:budget}), and the fraction of clones produced by the fallback operator.}
+
+\begin{figure*}[!t]
+\centering
+\figplaceholder{figures/budget_law.pdf}{0.9\textwidth}
+\caption{Edit size (largest change of a variable divided by its range) versus the mutation intensity $\alpha$ of the parent, for CLONALG, LLM-CLONALG, and LLM-CLONALG-fixed, pooled over all continuous problems. Black lines show binned medians.}
+\label{fig:budget}
+\end{figure*}
+
+\subsection{Ablation: Affinity-Scaled versus Fixed Budget}
+
+LLM-CLONALG-fixed differs from LLM-CLONALG only in the budget, which is the same for every antibody. Any difference between the two therefore measures the contribution of the inverse-affinity law to the search.
+
+\result{Compare the LLM-CLONALG and LLM-CLONALG-fixed columns of Tables~\ref{tab:cont_d5} and~\ref{tab:cont_d10} (win/tie/loss counts) and their Friedman ranks; state whether the affinity-scaled budget helps, hurts, or makes no significant difference, and on which function classes.}
+
+\subsection{Online Bin Packing}
+
+Table~\ref{tab:binpacking} reports the excess number of bins on the training and test instances, and Fig.~\ref{fig:binpacking} shows the distribution of the test results.
+
+\result{Report the mean test excess of LLM-CLONALG-code and LMEA-code relative to best fit and first fit, the outcome of the rank-sum tests, and whether the parametric CLONALG and GA improve over best fit. Include the best evolved heuristic as a listing (written by notebook cell 10 to figures/best\_heuristic.py) and describe its main idea in two or three sentences.}
+
+\input{tables/binpacking}
+
+\begin{figure}[!t]
+\centering
+\figplaceholder{figures/binpacking_box.pdf}{0.95\columnwidth}
+\caption{Excess bins over the lower bound on the 5000-item test instances, over 30 runs.}
+\label{fig:binpacking}
+\end{figure}
+
+\subsection{LLM Usage and Cost}
+
+Table~\ref{tab:usage} reports, for each LLM-based method, the number of queries per run, the fraction of failed queries, the compliance rate, the fraction of clones filled by the fallback operator, and the mean number of tokens per query.
+
+\input{tables/llm_usage}
+
+\result{Comment on Table~\ref{tab:usage}: equal number of queries for LMEA and LLM-CLONALG, differences in tokens per query, failure and fallback rates, and the actual total cost.}
+
+% =====================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+This section discusses the theoretical aspects of LLM-CLONALG, its relation to other LLM-based optimizers, and the conditions under which it is, and is not, an appropriate choice.
+
+\subsection{Theoretical Aspects}
+
+Given an LLM that writes clones, how much of the immune algorithm survives? The answer proposed here is that the immune principle survives as a constraint on the model rather than as a sampling distribution. The set $\mathcal{E}_i$ in (\ref{eq:edit}) is a trust region whose size is set by the affinity of the antibody, and the projection (\ref{eq:proj}) makes the operator a composition of an arbitrary proposal mechanism with a deterministic map onto that region. Two consequences follow. First, every guarantee of CLONALG that depends only on the size of the mutations, such as the fact that the best antibody is only fine-tuned, carries over to LLM-CLONALG regardless of the model. Second, if the model produced useless proposals, LLM-CLONALG would degrade to a random search inside the same trust regions, with an elitist re-selection, which is close to classical CLONALG. The model can therefore help, but it can hurt only through the quality of the proposals inside the budget, not through their size. \result{Confirm or qualify this argument with the comparison between LLM-CLONALG and CLONALG.}
+
+The parameters of LLM-CLONALG have the same roles as in CLONALG \cite{deCastro2002clonalg}. The decay $\rho$ sets the ratio between the largest and the smallest budget, $e^{\rho}$; $r_{\max}$ sets the largest radius; and $n$, $N_c$, and $d$ control selection pressure, exploitation, and diversity. Two new parameters appear: the memory size $m$, which controls how much evidence about the landscape the model receives, and the number of decimals, which limits the precision of the proposals. With four decimals and the domain $[-5,5]$, the resolution is $10^{-4}$ per variable, so errors much below $10^{-8}$ on the sphere cannot be reached through the model alone; the projection and the fallback operator remove this limit only partially.
+
+The computational cost has two parts. The cost of the algorithm itself is that of CLONALG, $O(E_{\max}D)$ plus sorting, and is negligible. The cost of the queries grows linearly with the number of generations, and the prompt length grows linearly with $D(m+n)$ and the answer length with $DnN_c$. For $D$ in the hundreds, the answer would exceed the output limits of current models, and a sparse answer format (listing only the changed variables, which the sparsity level $k_i$ already encourages) would be required.
+
+\subsection{Relation to Other LLM-Based Optimizers}
+
+LMEA \cite{Liu2024lmea} and OPRO \cite{Yang2024opro} delegate selection and variation to the model, and steer it with natural-language instructions and the sampling temperature. LLM-CLONALG delegates only variation and steers it with a budget that is both written in the prompt and enforced afterwards. ELM \cite{Lehman2024elm} and LMX \cite{Meyerson2024lmx} are the conceptual ancestors of this design: an LLM as mutation and an LLM as few-shot recombination. LLM-CLONALG combines the two, since its clones are mutations of a parent informed by a few examples from memory, and adds the explicit dependence of the variation strength on affinity, which neither prescribes. The budget compliance proposed here can be measured for any LLM-based operator and may be useful beyond AIS, for instance to test whether a model can be asked for ``small'' or ``large'' changes in program search.
+
+\subsection{Scope of LLM-CLONALG}
+
+LLM-based operators are not the most suitable tools for every optimization problem. For cheap continuous functions, classical evolution strategies and other well-tuned methods reach lower errors in a fraction of the time and at no monetary cost, and the comparisons in this paper are restricted to small budgets for that reason. LLM-CLONALG is expected to be most useful when (1) evaluations are expensive, so that the cost of a query is small in comparison; (2) solutions have a textual or structured representation, such as programs, configurations, or molecules, for which hand-designed mutation operators are hard to write; (3) the user wants explicit control over how far new candidates move from known good ones, as in safety-critical design; and (4) the dimension is moderate, so that solutions fit in a prompt. When none of these conditions holds, classical CLONALG or another evolutionary algorithm should be preferred.
+
+\subsection{Limitations}
+
+The study has five main limitations. First, a single LLM was used, so the results may not transfer to other models, and the closed model may change over time; the cached responses in the repository mitigate this for reproduction, but not for replication. Second, the benchmark functions are well known and their definitions may be part of the model's training data; the shifted and rotated instances used here reduce, but do not remove, this risk. Third, the evaluation budgets are small, which is the intended setting but limits conclusions about long runs. Fourth, the bin packing study uses one distribution of item sizes and a single training set. Fifth, the comparison does not include program search frameworks such as FunSearch, EoH, and ReEvo under equal query budgets, which is left to future work.
+
+% =====================================================================
+\section{Concluding Remarks}
+\label{sec:conclusion}
+
+This paper introduced LLM-CLONALG, a clonal selection algorithm in which a large language model acts as the hypermutation operator. The inverse-affinity law of CLONALG was translated into an edit budget written in the prompt and enforced by projection, which turned an informal request to the model into a verifiable constraint. On eight BBOB functions in 5 and 10 dimensions and on the design of online bin packing heuristics, \result{main findings with numbers: win/tie/loss counts against CLONALG, GA, and LMEA; Friedman rank of LLM-CLONALG; effect of the affinity-scaled budget in the ablation; compliance rate; test excess bins of the best evolved heuristic versus best fit}.
+
+The algorithm introduced here is a first step. Selection, cloning, and receptor editing remain as in the original CLONALG, and many immune mechanisms could be mapped onto the model in other ways. For example, the receptor editing step could ask the model for antibodies that differ from the whole population, the memory could be organized as an idiotypic network as in opt-aiNet \cite{deCastroTimmis2002optainet}, and the affinity itself could be estimated by the model when evaluations are expensive. Future work will also compare immune and genetic loops for program search under equal query budgets, and study the budget compliance of different models.
+
+Immune algorithms were born from the idea that the mechanisms by which organisms adapt to an unknown antigen could guide the search for solutions to unknown problems. Language models bring a new kind of variation, one that draws on what is already known about a problem. LLM-CLONALG suggests that the two can be combined: the model proposes, and immune principles decide how far it may go.
+
+% =====================================================================
+\section*{Declaration on the Use of Generative AI}
+\todo{Check the current IEEE policy on AI-generated content and adapt this text.} A large language model accessed through the OpenAI API is the object of study and generated the candidate solutions in all LLM-based experiments. In addition, an AI assistant (Claude, Anthropic) was used to draft the software and parts of the manuscript under the author's direction. The author designed the study, ran the experiments, verified every result and reference, and takes full responsibility for the content.
+
+\section*{Acknowledgment}
+\todo{Funding and acknowledgments.}
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
