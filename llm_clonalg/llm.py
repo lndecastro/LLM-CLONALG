@@ -100,22 +100,36 @@ class LLMClient:
         raise NotImplementedError
 
 
+#: OpenAI-compatible endpoints known to work with this client.
+PROVIDERS = {
+    "openai": {"base_url": None, "key_env": "OPENAI_API_KEY", "model": "gpt-4o-mini"},
+    # National Research Platform (nrp.ai), LiteLLM proxy; token from nrp.ai/llmtoken.
+    "nrp": {"base_url": "https://ellm.nrp-nautilus.io/v1", "key_env": "NRP_LLM_TOKEN",
+            "model": "gpt-oss"},
+}
+
+
 class OpenAIClient(LLMClient):
-    """OpenAI Chat Completions client with retries and JSON mode."""
+    """Chat Completions client with retries and JSON mode.
+
+    Works with the OpenAI API and with any OpenAI-compatible endpoint
+    (``base_url``), such as the National Research Platform LLM service.
+    """
 
     def __init__(self, model: str = "gpt-4o-mini", temperature: Optional[float] = 1.0,
                  max_tokens: Optional[int] = 4096, json_mode: bool = True,
                  max_retries: int = 6, timeout: float = 120.0, api_key: Optional[str] = None,
-                 reasoning_effort: Optional[str] = None):
+                 reasoning_effort: Optional[str] = None, base_url: Optional[str] = None,
+                 key_env: str = "OPENAI_API_KEY"):
         super().__init__()
         from openai import OpenAI  # imported lazily so tests run without the SDK
 
-        key = api_key or os.environ.get("OPENAI_API_KEY")
+        key = api_key or os.environ.get(key_env)
         if not key:
             raise RuntimeError(
-                "OPENAI_API_KEY is not set. In Colab, run the key cell of the notebook."
+                f"{key_env} is not set. In Colab, run the key cell of the notebook."
             )
-        self._client = OpenAI(api_key=key, timeout=timeout)
+        self._client = OpenAI(api_key=key.strip(), timeout=timeout, base_url=base_url)
         self.model = model
         self.temperature = temperature
         self.max_tokens = max_tokens
@@ -149,6 +163,12 @@ class OpenAIClient(LLMClient):
                 msg = str(err).lower()
                 if "temperature" in msg and "temperature" in kwargs:
                     kwargs.pop("temperature")  # some reasoning models reject it
+                    continue
+                if "response_format" in msg and "response_format" in kwargs:
+                    kwargs.pop("response_format")  # endpoint without JSON mode; prompts still ask for JSON
+                    continue
+                if "max_completion_tokens" in msg and "max_completion_tokens" in kwargs:
+                    kwargs["max_tokens"] = kwargs.pop("max_completion_tokens")  # older servers
                     continue
                 time.sleep(delay + random.random())
                 delay = min(delay * 2, 60.0)

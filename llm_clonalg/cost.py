@@ -23,6 +23,13 @@ PRICES_USD_PER_MTOK: Dict[str, Dict[str, float]] = {
     "gpt-5.6-luna": {"input": 0.20, "output": 1.20},
     "gpt-4.1-mini": {"input": 0.40, "output": 1.60},
     "gpt-5.4-mini": {"input": 0.75, "output": 4.50},
+    # National Research Platform models: no per-token charge for eligible users.
+    "gpt-oss": {"input": 0.0, "output": 0.0},
+    "qwen3": {"input": 0.0, "output": 0.0},
+    "qwen3-small": {"input": 0.0, "output": 0.0},
+    "gemma": {"input": 0.0, "output": 0.0},
+    "kimi": {"input": 0.0, "output": 0.0},
+    "glm-5": {"input": 0.0, "output": 0.0},
 }
 
 TOKENS_PER_NUMBER = 4.5      # e.g. "-3.1416, " in JSON
