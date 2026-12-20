@@ -44,7 +44,11 @@ print(res["best_f"], res["stats"])
 ## Running the experiments (Colab)
 
 1. Open the notebook with the badge above.
-2. Add your OpenAI key as a Colab secret named `OPENAI_API_KEY` (or paste it when asked). The key is never written to disk or to the repository.
+2. Choose the LLM provider in cell 3:
+   * `PROVIDER = "openai"`: OpenAI API (paid). Add a Colab secret named `OPENAI_API_KEY`.
+   * `PROVIDER = "nrp"`: the free LLM service of the [National Research Platform](https://nrp.ai) for researchers at InCommon institutions (open-weight models such as `gpt-oss` and `qwen3`, OpenAI-compatible endpoint). Ask NRP for an LLM-enabled namespace, create a token at <https://nrp.ai/llmtoken>, and add it as a Colab secret named `NRP_LLM_TOKEN`.
+
+   Keys are never printed, written to disk, or committed.
 3. Choose a profile: `smoke` (offline mock, free, results meaningless), `pilot` (about 1.2 USD), or `paper` (about 51 USD).
 4. Read the cost estimate, set `CONFIRM_SPEND = True`, and run. Runs and LLM responses are stored on Google Drive, so an interrupted session resumes where it stopped.
 5. The notebook writes `paper/tables/*.tex` and `paper/figures/*.pdf` and offers a zip download.
