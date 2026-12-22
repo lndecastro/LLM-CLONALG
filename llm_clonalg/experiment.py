@@ -263,7 +263,8 @@ def _json_default(o):
 
 
 def run_all(out_dir: str, cont: Optional[ContinuousConfig], binp: Optional[BinPackingConfig],
-            llm: Optional[LLMClient], workers: int = 8, progress: bool = True) -> List[Dict[str, Any]]:
+            llm: Optional[LLMClient], workers: int = 8, progress: bool = True,
+            heartbeat_s: float = 30.0) -> List[Dict[str, Any]]:
     """Run every missing job and return all runs (old and new)."""
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "runs.jsonl")
@@ -318,10 +319,29 @@ def run_all(out_dir: str, cont: Optional[ContinuousConfig], binp: Optional[BinPa
         if pbar is not None:
             pbar.update(1)
 
+    # Heartbeat: LLM runs are slow, so show live call counts between run completions.
+    stop = threading.Event()
+    status = getattr(llm, "status", None) if needs_llm else None
+
+    def heartbeat():
+        while not stop.wait(heartbeat_s):
+            try:
+                line = status()
+            except Exception:
+                continue
+            if pbar is not None:
+                pbar.set_postfix_str(line, refresh=True)
+            else:
+                print(line, flush=True)
+
+    hb = threading.Thread(target=heartbeat, daemon=True) if status else None
+    if hb is not None:
+        hb.start()
     try:
         with cf.ThreadPoolExecutor(max_workers=workers) as ex:
             list(ex.map(work, jobs))
     finally:
+        stop.set()
         if pbar is not None:
             pbar.close()
         if bctx is not None:

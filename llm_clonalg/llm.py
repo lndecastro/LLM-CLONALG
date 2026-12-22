@@ -104,8 +104,10 @@ class LLMClient:
 PROVIDERS = {
     "openai": {"base_url": None, "key_env": "OPENAI_API_KEY", "model": "gpt-4o-mini"},
     # National Research Platform (nrp.ai), LiteLLM proxy; token from nrp.ai/llmtoken.
+    # gpt-oss reasons before answering; "low" effort and a long timeout keep calls from
+    # timing out on a busy shared endpoint.
     "nrp": {"base_url": "https://ellm.nrp-nautilus.io/v1", "key_env": "NRP_LLM_TOKEN",
-            "model": "gpt-oss"},
+            "model": "gpt-oss", "timeout": 600.0, "reasoning_effort": "low"},
 }
 
 
@@ -136,6 +138,19 @@ class OpenAIClient(LLMClient):
         self.json_mode = json_mode
         self.max_retries = max_retries
         self.reasoning_effort = reasoning_effort
+        self.retries = 0          # failed attempts that were retried (timeouts, rate limits, ...)
+        self.last_error = ""      # last error message, for progress displays
+        self.latencies: List[float] = []  # seconds per successful call
+
+    def status(self) -> str:
+        """One-line summary for progress bars."""
+        u = self.usage
+        lat = self.latencies[-50:]
+        avg = f"{sum(lat) / len(lat):.0f}s" if lat else "-"
+        msg = f"llm ok={u.calls - u.failures} failed={u.failures} retries={self.retries} avg={avg}"
+        if self.last_error:
+            msg += f" last_error={self.last_error[:60]}"
+        return msg
 
     def complete(self, messages, meta=None, temperature=None):
         kwargs: Dict[str, Any] = {"model": self.model, "messages": messages}
@@ -152,7 +167,9 @@ class OpenAIClient(LLMClient):
         last_err: Optional[Exception] = None
         for _ in range(self.max_retries):
             try:
+                t0 = time.time()
                 resp = self._client.chat.completions.create(**kwargs)
+                self.latencies.append(time.time() - t0)
                 text = resp.choices[0].message.content or ""
                 u = getattr(resp, "usage", None)
                 self.usage.add(getattr(u, "prompt_tokens", 0) or 0,
@@ -161,6 +178,11 @@ class OpenAIClient(LLMClient):
             except Exception as err:  # network, rate limit, server errors
                 last_err = err
                 msg = str(err).lower()
+                self.retries += 1
+                self.last_error = f"{type(err).__name__}: {err}".replace("\n", " ")
+                if "reasoning_effort" in msg and "reasoning_effort" in kwargs:
+                    kwargs.pop("reasoning_effort")  # endpoint or model without this option
+                    continue
                 if "temperature" in msg and "temperature" in kwargs:
                     kwargs.pop("temperature")  # some reasoning models reject it
                     continue
@@ -301,6 +323,10 @@ class CachedClient(LLMClient):
             sort_keys=True,
         )
         return hashlib.sha256(payload.encode()).hexdigest()
+
+    def status(self) -> str:
+        inner = getattr(self.inner, "status", None)
+        return (inner() + " " if inner else "") + f"cached={self.usage.cached_calls}"
 
     def complete(self, messages, meta=None, temperature=None):
         k = self._key(messages, meta, temperature)
