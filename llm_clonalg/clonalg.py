@@ -26,7 +26,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 
-from .operators import normalized_affinity
+from .operators import normalized_affinity, rank_affinity
 
 
 @dataclass
@@ -37,6 +37,11 @@ class CLONALGConfig:
     n_replace: int = 2          # d
     max_evals: int = 1000
     n_memory: int = 5           # archive size passed to the operator as context
+    # How affinities for the inverse-affinity law are normalized:
+    # "selected": rank among the n selected antibodies (best -> alpha = exp(-rho), worst
+    #             selected -> alpha = 1); "population": min-max over the whole population
+    #             (de Castro and Von Zuben, 2002).
+    affinity_scope: str = "selected"
 
 
 class Archive:
@@ -112,11 +117,16 @@ def clonalg(evaluate: Callable[[Any], float],
         evals_at_start = evals
         order = np.argsort(fit)
         sel = order[: cfg.n_select]
-        f_norm_all = normalized_affinity(_finite(fit))
+        if cfg.affinity_scope == "population":
+            f_norm_sel = normalized_affinity(_finite(fit))[sel]
+        elif cfg.affinity_scope == "selected":
+            f_norm_sel = rank_affinity(_finite(fit)[sel])
+        else:
+            raise ValueError(f"unknown affinity_scope {cfg.affinity_scope!r}")
         ctx.update(generation=gen, evals=evals, max_evals=cfg.max_evals,
                    memory=list(archive.items))
         parents = [pop[i] for i in sel]
-        clones = hypermutation(parents, [fit[i] for i in sel], f_norm_all[sel],
+        clones = hypermutation(parents, [fit[i] for i in sel], f_norm_sel,
                                cfg.n_clones, ctx, rng)
         for i, cl in zip(sel, clones):
             best_c, best_cf = None, np.inf

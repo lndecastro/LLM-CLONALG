@@ -152,3 +152,14 @@ def test_changed_lines_ignores_docstrings_and_comments():
     assert changed_lines(BEST_FIT, edited) == 1
     only_doc = 'def priority(item, bins):\n    """New words."""\n    return -(bins - item)\n'
     assert changed_lines(BEST_FIT, only_doc) == 0
+
+
+def test_rank_affinity_spreads_selected_parents():
+    from llm_clonalg.operators import rank_affinity, mutation_intensity, normalized_affinity
+    # four good parents plus one terrible random immigrant
+    pop = np.array([1.0, 1.1, 1.2, 1.3, 1e6])
+    assert np.all(normalized_affinity(pop)[:4] > 0.999)          # min-max squeezes them
+    a = mutation_intensity(rank_affinity(pop[:4]), 3.0)
+    assert np.isclose(a[0], np.exp(-3.0)) and np.isclose(a[-1], 1.0)
+    tied = rank_affinity([4.75, 4.75, 4.75])
+    assert np.allclose(tied, 0.5)
