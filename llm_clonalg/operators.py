@@ -37,6 +37,19 @@ def normalized_affinity(f: Sequence[float]) -> np.ndarray:
     return (fmax - f) / (fmax - fmin)
 
 
+def rank_affinity(f: Sequence[float]) -> np.ndarray:
+    """Rank-based affinities in [0, 1] (minimization): best -> 1, worst -> 0, ties share
+    their average rank. Unlike min-max scaling, one very poor antibody cannot squeeze all
+    the others to affinity ~1."""
+    f = np.asarray(f, dtype=float)
+    n = f.size
+    if n <= 1:
+        return np.ones(n)
+    from scipy.stats import rankdata
+    r = rankdata(f, method="average")  # 1 = best (lowest f)
+    return (n - r) / (n - 1)
+
+
 def mutation_intensity(f_norm: np.ndarray, rho: float) -> np.ndarray:
     """CLONALG inverse-affinity law alpha = exp(-rho * f_norm)."""
     return np.exp(-rho * np.asarray(f_norm, dtype=float))
