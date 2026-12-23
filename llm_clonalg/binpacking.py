@@ -194,10 +194,31 @@ class CodeEvaluator:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
 
+def normalize_code(code: str) -> str:
+    """Canonical form of a program: no comments, no docstrings, standard layout.
+
+    Rewording a docstring or adding a comment does not change the heuristic, so
+    the edit budget counts only changed statements. Unparsable code is returned
+    unchanged (it fails later, at evaluation).
+    """
+    try:
+        tree = ast.parse(code.strip())
+    except SyntaxError:
+        return code.strip()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if (isinstance(body, list) and body and isinstance(body[0], ast.Expr)
+                and isinstance(getattr(body[0], "value", None), ast.Constant)
+                and isinstance(body[0].value.value, str)):
+            node.body = body[1:] or [ast.Pass()]
+    return ast.unparse(tree)
+
+
 def changed_lines(a: str, b: str) -> int:
-    """Number of lines changed between two programs (insertions, deletions, replacements)."""
-    al = [ln.rstrip() for ln in a.strip().splitlines()]
-    bl = [ln.rstrip() for ln in b.strip().splitlines()]
+    """Number of statement lines changed between two programs (insertions, deletions,
+    replacements), ignoring comments, docstrings, and formatting."""
+    al = [ln.rstrip() for ln in normalize_code(a).splitlines()]
+    bl = [ln.rstrip() for ln in normalize_code(b).splitlines()]
     n = 0
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=al, b=bl).get_opcodes():
         if tag != "equal":

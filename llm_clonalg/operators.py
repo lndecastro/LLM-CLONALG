@@ -111,11 +111,14 @@ def project_to_budget(parent: np.ndarray, clone: np.ndarray, radius: np.ndarray,
                       lower: np.ndarray, upper: np.ndarray, tol: float = 1e-12):
     """Project a proposed clone onto the edit budget around ``parent``.
 
-    Returns (projected clone, was_compliant).
+    ``tol`` is the precision of the numbers shown to the LLM: a coordinate the
+    model copies with that rounding (|change| <= tol) counts as unchanged and is
+    reset to the parent's exact value. Returns (projected clone, was_compliant).
     """
     delta = clone - parent
+    delta = np.where(np.abs(delta) <= tol, 0.0, delta)
     compliant = True
-    over = np.abs(delta) > radius * (1 + 1e-9)
+    over = np.abs(delta) > radius * (1 + 1e-9) + tol
     if np.any(over):
         compliant = False
         delta = np.clip(delta, -radius, radius)
@@ -255,11 +258,15 @@ class LLMHypermutation:
                     if c.size != d or not np.all(np.isfinite(c)):
                         continue
                     self.stats.proposals += 1
+                    # values in the prompt are rounded to `decimals`; copying a coordinate
+                    # at that precision is not an edit
+                    tol = 0.5 * 10.0 ** (-self.decimals) * (1 + 1e-6)
                     if self.enforce_budget:
-                        c, ok = project_to_budget(x, c, radius, k, lo, hi)
+                        c, ok = project_to_budget(x, c, radius, k, lo, hi, tol=tol)
                     else:
-                        ok = bool(np.all(np.abs(c - x) <= radius * (1 + 1e-9)) and
-                                  np.count_nonzero(np.abs(c - x) > 1e-12) <= k)
+                        c = np.where(np.abs(c - x) <= tol, x, c)
+                        ok = bool(np.all(np.abs(c - x) <= radius * (1 + 1e-9) + tol) and
+                                  np.count_nonzero(np.abs(c - x) > tol) <= k)
                         c = np.clip(c, lo, hi)
                     self.stats.compliant += int(ok)
                     self.stats.projected += int(not ok)

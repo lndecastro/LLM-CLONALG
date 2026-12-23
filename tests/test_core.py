@@ -132,3 +132,23 @@ def test_pipeline_smoke(tmp_path):
     assert all((tmp_path / "tables" / f.split("/")[-1]).exists() for f in files)
     again = run_all(str(tmp_path), c, b, llm, workers=2, progress=False)
     assert len(again) == len(runs)  # resume: nothing re-run
+
+
+def test_rounded_copies_are_not_edits():
+    from llm_clonalg.operators import project_to_budget
+    x = np.array([0.123456789, -1.98765432, 2.5])
+    # the LLM saw x with 4 decimals, copied two coordinates and changed one
+    c = np.array([0.1235, -1.9877, 2.6])
+    lo, hi = -5 * np.ones(3), 5 * np.ones(3)
+    out, ok = project_to_budget(x, c, np.full(3, 0.2), 1, lo, hi, tol=0.5e-4 * (1 + 1e-6))
+    assert ok
+    assert out[0] == x[0] and out[1] == x[1] and out[2] == 2.6
+
+
+def test_changed_lines_ignores_docstrings_and_comments():
+    from llm_clonalg.binpacking import BEST_FIT, changed_lines
+    edited = ('def priority(item, bins):\n    """Best fit, slightly tweaked."""\n'
+              '    # prefer tight bins\n    return -(bins - item) ** 2\n')
+    assert changed_lines(BEST_FIT, edited) == 1
+    only_doc = 'def priority(item, bins):\n    """New words."""\n    return -(bins - item)\n'
+    assert changed_lines(BEST_FIT, only_doc) == 0
