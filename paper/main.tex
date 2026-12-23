@@ -172,12 +172,12 @@ LLM-CLONALG keeps the structure of CLONALG \cite{deCastro2002clonalg} and replac
 \subsection{From the Inverse-Affinity Law to an Edit Budget}
 \label{sec:budget}
 
-In CLONALG, the normalized affinity of antibody $i$ in the current population is
+In the original CLONALG, the affinity of each antibody is normalized to $[0,1]$ over the whole population by min-max scaling \cite{deCastro2002clonalg}. Under receptor editing, however, the $d$ new random antibodies usually have very poor objective values and stretch the range $f_{\max}-f_{\min}$. All $n$ selected antibodies then receive a normalized affinity close to one and, therefore, nearly the same minimal mutation intensity. In pilot runs, this collapse gave every selected antibody the smallest possible budget. For this reason, both CLONALG and LLM-CLONALG in this paper normalize the affinity by rank among the $n$ selected antibodies:
 \begin{equation}
-\bar f_i = \frac{f_{\max}-f(\x_i)}{f_{\max}-f_{\min}}\in[0,1],
+\bar f_i = \frac{n-r_i}{n-1}\in[0,1],
 \label{eq:norm}
 \end{equation}
-where $f_{\max}$ and $f_{\min}$ are the largest and smallest objective values in the population, so the best antibody has $\bar f_i=1$. The mutation intensity is
+where $r_i\in\{1,\dots,n\}$ is the rank of antibody $i$ among the selected ones ($r_i=1$ for the lowest $f$; tied antibodies share their average rank), so the best selected antibody has $\bar f_i=1$ and the worst has $\bar f_i=0$. The mutation intensity is
 \begin{equation}
 \alpha_i = \exp(-\rho\,\bar f_i)\in[e^{-\rho},1],
 \label{eq:alpha}
