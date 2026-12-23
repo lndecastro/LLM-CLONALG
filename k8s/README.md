@@ -1,0 +1,122 @@
+# Running the paper experiments on the National Research Platform (NRP)
+
+Colab stops a session after about 12 hours. The paper run needs about 4 days, so it can
+instead run as a Kubernetes **Job** in your NRP namespace. The Job keeps running with your
+computer off, restarts itself if its server is rebooted, and resumes from the saved runs.
+
+The commands below are for **Windows PowerShell**. Replace `fgcu-llm-ais` if you use another
+namespace. Nothing here costs money.
+
+## A. One-time setup (about 20 minutes)
+
+1. **Install kubectl.** Open PowerShell and run:
+
+   ```powershell
+   winget install -e --id Kubernetes.kubectl
+   ```
+
+   Close PowerShell and open it again, then check: `kubectl version --client`.
+
+2. **Get your NRP config file.** Sign in at https://nrp.ai with the same FGCU login as before,
+   click **Get Config** (top right), and save the file. Then move it to the right place:
+
+   ```powershell
+   mkdir $HOME\.kube -Force
+   Move-Item $HOME\Downloads\config $HOME\.kube\config -Force
+   ```
+
+   The file must be called exactly `config`, with no extension. If Windows saved it as
+   `config.yaml` or `config.txt`, use that name in the first path.
+
+3. **Check access to your namespace:**
+
+   ```powershell
+   kubectl get pods -n fgcu-llm-ais
+   ```
+
+   `No resources found` means it works. An error saying you are not allowed means your account
+   is not yet a user of the namespace; ask in the NRP chat.
+
+4. **Store your LLM token as a secret** (it is never written into any file in the repository):
+
+   ```powershell
+   notepad $HOME\token.txt
+   ```
+
+   Paste the token from https://nrp.ai/llmtoken, save, close Notepad, then:
+
+   ```powershell
+   kubectl create secret generic nrp-llm-token -n fgcu-llm-ais --from-file=NRP_LLM_TOKEN=$HOME\token.txt
+   Remove-Item $HOME\token.txt
+   ```
+
+5. **Create the results volume** (5 GB of persistent storage):
+
+   ```powershell
+   kubectl apply -n fgcu-llm-ais -f https://raw.githubusercontent.com/lndecastro/LLM-CLONALG/main/k8s/pvc.yaml
+   ```
+
+## B. Move the Colab results to NRP (optional, saves the runs already done)
+
+Skip this section to start from zero. Never run Colab and the Job at the same time.
+
+1. In Colab, click **Runtime → Disconnect and delete runtime**.
+2. In Google Drive, open `llm-clonalg-results/paper_nrp_gpt-oss/` and download `runs.jsonl` and
+   `llm_cache.jsonl` into your Downloads folder.
+3. Start the helper pod, wait until it is ready, and copy the two files:
+
+   ```powershell
+   kubectl apply -n fgcu-llm-ais -f https://raw.githubusercontent.com/lndecastro/LLM-CLONALG/main/k8s/files-pod.yaml
+   kubectl wait -n fgcu-llm-ais --for=condition=Ready pod/llm-clonalg-files --timeout=300s
+   kubectl exec -n fgcu-llm-ais llm-clonalg-files -- mkdir -p /data/paper_nrp_gpt-oss
+   cd $HOME\Downloads
+   kubectl cp runs.jsonl fgcu-llm-ais/llm-clonalg-files:/data/paper_nrp_gpt-oss/runs.jsonl
+   kubectl cp llm_cache.jsonl fgcu-llm-ais/llm-clonalg-files:/data/paper_nrp_gpt-oss/llm_cache.jsonl
+   kubectl delete pod -n fgcu-llm-ais llm-clonalg-files
+   ```
+
+   Run `kubectl cp` from the folder that holds the files (as above): Windows drive letters such
+   as `C:` confuse it.
+
+## C. Start the Job
+
+```powershell
+kubectl apply -n fgcu-llm-ais -f https://raw.githubusercontent.com/lndecastro/LLM-CLONALG/main/k8s/job.yaml
+```
+
+## D. Check on it (any time, from any computer with the config file)
+
+```powershell
+kubectl get pods -n fgcu-llm-ais
+kubectl logs -n fgcu-llm-ais job/llm-clonalg-paper --tail=5
+```
+
+- `Running` in the first command means it is working. Every 5 minutes the log adds a line such as
+  `2026-12-24 10:00:00 runs 412/2520 llm ok=8950 failed=0 retries=0 avg=38s cached=1830`.
+- To watch the log live, use `kubectl logs -f ...` and press Ctrl+C to stop watching (this
+  does not stop the Job).
+- `Completed` means it has finished. `Error` followed by a new pod means it is retrying.
+- To stop it: `kubectl delete job -n fgcu-llm-ais llm-clonalg-paper` (saved runs stay on the volume).
+
+## E. When it has finished: copy the results back
+
+```powershell
+kubectl delete job -n fgcu-llm-ais llm-clonalg-paper
+kubectl apply -n fgcu-llm-ais -f https://raw.githubusercontent.com/lndecastro/LLM-CLONALG/main/k8s/files-pod.yaml
+kubectl wait -n fgcu-llm-ais --for=condition=Ready pod/llm-clonalg-files --timeout=300s
+kubectl exec -n fgcu-llm-ais llm-clonalg-files -- python -c "import shutil; shutil.make_archive('/tmp/paper_results', 'zip', '/data/paper_nrp_gpt-oss')"
+cd $HOME\Downloads
+kubectl cp fgcu-llm-ais/llm-clonalg-files:/tmp/paper_results.zip paper_results.zip
+kubectl delete pod -n fgcu-llm-ais llm-clonalg-files
+```
+
+`paper_results.zip` holds `runs.jsonl` and `llm_cache.jsonl`. The tables and figures are built
+from `runs.jsonl` with `python -m llm_clonalg report --profile paper --out <folder>`, or by
+uploading the files to the Drive folder and running the Colab notebook with the `paper`
+profile (it skips every finished run and goes straight to the tables).
+
+Once the results are safe, free the storage:
+
+```powershell
+kubectl delete pvc -n fgcu-llm-ais llm-clonalg-results
+```

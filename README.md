@@ -80,3 +80,10 @@ fewer workers (the client retries on HTTP 429).
 ## License
 
 MIT
+
+## Long runs as a batch job on NRP
+
+Colab sessions end after about 12 hours. For the multi-day `paper` profile, the experiments can
+run as a Kubernetes Job in an NRP namespace, with the command-line interface
+`python -m llm_clonalg run|report`. See [k8s/README.md](k8s/README.md).
+

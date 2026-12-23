@@ -1,0 +1,48 @@
+# Runs (or resumes) the paper experiments as a batch Job on the National Research Platform.
+# The process waits on the hosted LLM most of the time, so it requests little CPU.
+# If the pod is restarted or a run fails, the Job starts a new pod, which resumes from
+# /data/paper_nrp_gpt-oss/runs.jsonl and reuses the saved LLM replies in llm_cache.jsonl.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: llm-clonalg-paper
+spec:
+  backoffLimit: 10
+  activeDeadlineSeconds: 864000   # 10 days; NRP purges workloads after 2 weeks
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: run
+          image: python:3.11-slim
+          command: ["bash", "-c"]
+          args:
+            - >-
+              pip install -q --no-cache-dir
+              https://github.com/lndecastro/LLM-CLONALG/archive/refs/heads/main.tar.gz &&
+              python -m llm_clonalg run --profile paper --provider nrp
+              --out /data/paper_nrp_gpt-oss --workers 8 --heartbeat 300
+          env:
+            - name: NRP_LLM_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nrp-llm-token
+                  key: NRP_LLM_TOKEN
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: MPLBACKEND
+              value: "Agg"
+          resources:
+            requests:
+              cpu: "500m"
+              memory: 2Gi
+            limits:
+              cpu: "2"
+              memory: 2400Mi
+          volumeMounts:
+            - name: results
+              mountPath: /data
+      volumes:
+        - name: results
+          persistentVolumeClaim:
+            claimName: llm-clonalg-results
