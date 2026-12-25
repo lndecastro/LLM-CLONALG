@@ -163,3 +163,12 @@ def test_rank_affinity_spreads_selected_parents():
     assert np.isclose(a[0], np.exp(-3.0)) and np.isclose(a[-1], 1.0)
     tied = rank_affinity([4.75, 4.75, 4.75])
     assert np.allclose(tied, 0.5)
+
+
+def test_cli_smoke_run_and_report(tmp_path):
+    from llm_clonalg.__main__ import main
+    out = str(tmp_path / "smoke")
+    assert main(["run", "--profile", "smoke", "--out", out, "--workers", "2", "--heartbeat", "5"]) == 0
+    assert main(["run", "--profile", "smoke", "--out", out, "--workers", "2"]) == 0  # resume: nothing left
+    assert main(["report", "--profile", "smoke", "--out", out]) == 0
+    assert (tmp_path / "smoke" / "paper" / "tables" / "friedman.tex").exists()

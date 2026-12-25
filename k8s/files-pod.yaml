@@ -1,0 +1,28 @@
+# Short-lived helper pod to copy files into or out of the results volume with kubectl cp.
+# Use it only while the Job is NOT running (the volume can be mounted by one pod at a time),
+# and delete it as soon as the copy is done.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: llm-clonalg-files
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 7200
+  containers:
+    - name: files
+      image: python:3.11-slim
+      command: ["sleep", "7200"]
+      resources:
+        requests:
+          cpu: "100m"
+          memory: 128Mi
+        limits:
+          cpu: "100m"
+          memory: 128Mi
+      volumeMounts:
+        - name: results
+          mountPath: /data
+  volumes:
+    - name: results
+      persistentVolumeClaim:
+        claimName: llm-clonalg-results

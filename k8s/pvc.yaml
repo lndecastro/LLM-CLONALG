@@ -1,0 +1,12 @@
+# Persistent storage for the results (runs.jsonl, llm_cache.jsonl). It survives pod restarts.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: llm-clonalg-results
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: rook-ceph-block-central
+  resources:
+    requests:
+      storage: 5Gi

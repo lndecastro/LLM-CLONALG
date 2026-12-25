@@ -12,6 +12,7 @@ import json
 import math
 import os
 import threading
+import time
 import traceback
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
@@ -304,6 +305,8 @@ def run_all(out_dir: str, cont: Optional[ContinuousConfig], binp: Optional[BinPa
         except Exception:
             pbar = None
 
+    n_done = [0]
+
     def work(job):
         try:
             if job[0] == "c":
@@ -316,6 +319,7 @@ def run_all(out_dir: str, cont: Optional[ContinuousConfig], binp: Optional[BinPa
         with lock:
             with open(path, "a") as fh:
                 fh.write(json.dumps(rec, default=_json_default) + "\n")
+            n_done[0] += 1
         if pbar is not None:
             pbar.update(1)
 
@@ -331,8 +335,9 @@ def run_all(out_dir: str, cont: Optional[ContinuousConfig], binp: Optional[BinPa
                 continue
             if pbar is not None:
                 pbar.set_postfix_str(line, refresh=True)
-            else:
-                print(line, flush=True)
+            else:  # plain log lines, e.g., in a batch job
+                print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} runs {n_done[0]}/{len(jobs)} {line}",
+                      flush=True)
 
     hb = threading.Thread(target=heartbeat, daemon=True) if status else None
     if hb is not None:
