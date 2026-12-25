@@ -25,6 +25,19 @@ namespace. Nothing here costs money.
 
    (Alternatives: `choco install kubelogin`, or `kubectl krew install oidc-login`.)
 
+   kubectl looks for the plugin as `kubectl-oidc_login`, but winget installs it as `kubelogin`.
+   Open a new PowerShell and make a copy with the expected name:
+
+   ```powershell
+   $link = (Get-Command kubelogin).Source
+   $exe = @((Get-Item $link).Target)[0]; if (-not $exe) { $exe = $link }
+   Copy-Item $exe (Join-Path (Split-Path $link) "kubectl-oidc_login.exe")
+   kubectl plugin list
+   ```
+
+   The last command should list a path ending in `kubectl-oidc_login.exe`. Without this step,
+   kubectl fails with `unknown command "oidc-login" for "kubectl"`.
+
 3. **Get your NRP config file.** Signed in at https://nrp.ai with the same FGCU login as
    before, open https://nrp.ai/config ("Download Config File"). Then move it to the right place:
 
