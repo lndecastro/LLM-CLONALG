@@ -17,8 +17,16 @@ namespace. Nothing here costs money.
 
    Close PowerShell and open it again, then check: `kubectl version --client`.
 
-2. **Get your NRP config file.** Sign in at https://nrp.ai with the same FGCU login as before,
-   click **Get Config** (top right), and save the file. Then move it to the right place:
+2. **Install the login plugin.** NRP's config file only works with the kubelogin plugin:
+
+   ```powershell
+   winget install -e --id int128.kubelogin
+   ```
+
+   (Alternatives: `choco install kubelogin`, or `kubectl krew install oidc-login`.)
+
+3. **Get your NRP config file.** Signed in at https://nrp.ai with the same FGCU login as
+   before, open https://nrp.ai/config ("Download Config File"). Then move it to the right place:
 
    ```powershell
    mkdir $HOME\.kube -Force
@@ -26,18 +34,19 @@ namespace. Nothing here costs money.
    ```
 
    The file must be called exactly `config`, with no extension. If Windows saved it as
-   `config.yaml` or `config.txt`, use that name in the first path.
+   `config.yaml` or `config.txt`, use that name in the first path. Close PowerShell and open
+   it again before the next step.
 
-3. **Check access to your namespace:**
+4. **Check access to your namespace:**
 
    ```powershell
    kubectl get pods -n fgcu-llm-ais
    ```
 
-   `No resources found` means it works. An error saying you are not allowed means your account
+   The first time, a browser window opens for the NRP sign-in. `No resources found` means it works. An error saying you are not allowed means your account
    is not yet a user of the namespace; ask in the NRP chat.
 
-4. **Store your LLM token as a secret** (it is never written into any file in the repository):
+5. **Store your LLM token as a secret** (it is never written into any file in the repository):
 
    ```powershell
    notepad $HOME\token.txt
@@ -50,7 +59,7 @@ namespace. Nothing here costs money.
    Remove-Item $HOME\token.txt
    ```
 
-5. **Create the results volume** (5 GB of persistent storage):
+6. **Create the results volume** (5 GB of persistent storage):
 
    ```powershell
    kubectl apply -n fgcu-llm-ais -f https://raw.githubusercontent.com/lndecastro/LLM-CLONALG/main/k8s/pvc.yaml
