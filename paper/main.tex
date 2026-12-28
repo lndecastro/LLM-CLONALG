@@ -202,7 +202,7 @@ where $\mathcal{E}_i$ is the set of admissible clones of antibody $i$; $\mathbf{
 \label{sec:prompt}
 
 The prompt has four parts, all written in plain text (the exact templates are in the repository):
-(1) a system message stating that the model is the hypermutation operator of a clonal selection algorithm that minimizes an unknown function, whose formula it never sees, and that it only sees evaluated points;
+(1) a system message stating that the model is the hypermutation operator of a clonal selection algorithm that minimizes an unknown black-box function (the wording of the prompt), and that it only sees evaluated points;
 (2) the problem description, namely the dimension, the bounds, and the number of evaluations already used;
 (3) the memory $M$, that is, the $m$ best solutions found so far with their objective values, sorted from best to worst; and
 (4) the antibodies selected for cloning, each with its objective value, its rank, and its budget in words (for example, ``change at most 2 of the 10 coordinates, each by at most 0.2500'').
