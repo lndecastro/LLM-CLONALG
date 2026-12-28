@@ -64,11 +64,15 @@ def _report(args) -> int:
 
     cont, binp = make_configs(args.profile)
     runs = load_runs(os.path.join(args.out, "runs.jsonl"))
+    for extra in args.extra or []:  # e.g., the no-LLM controls run in a separate folder
+        runs += load_runs(os.path.join(extra, "runs.jsonl"))
+    controls = sorted({r["algorithm"] for r in runs if r.get("task") == "continuous"}
+                      - set(cont.algorithms) - {a for a in {r["algorithm"] for r in runs} if "@" in a})
     tdir = os.path.join(args.out, "paper", "tables")
     fdir = os.path.join(args.out, "paper", "figures")
     os.makedirs(tdir, exist_ok=True)
     os.makedirs(fdir, exist_ok=True)
-    stats.write_all_tables(runs, tdir, cont, binp)
+    stats.write_all_tables(runs, tdir, cont, binp, controls=controls)
     for d in cont.dims:
         plotting.convergence(runs, list(cont.function_ids), d,
                              os.path.join(fdir, f"convergence_d{d}.pdf"), names=stats.FUNCTION_NAMES)
@@ -100,6 +104,7 @@ def main(argv=None) -> int:
     q = sub.add_parser("report", help="build tables and figures from saved runs")
     q.add_argument("--profile", default="paper", choices=["smoke", "pilot", "paper", "controls", "sensitivity"])
     q.add_argument("--out", required=True)
+    q.add_argument("--extra", nargs="*", help="other result folders to include (e.g., controls)")
     q.set_defaults(func=_report)
     args = p.parse_args(argv)
     return args.func(args)

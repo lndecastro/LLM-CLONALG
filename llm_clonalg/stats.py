@@ -245,14 +245,34 @@ FUNCTION_NAMES = {1: "$f_1$ Sphere", 2: "$f_2$ Ellipsoid", 3: "$f_3$ Rastrigin",
                   19: "$f_{19}$ Griewank-Rosenbrock"}
 
 
-def write_all_tables(runs: Optional[List[dict]], out_dir: str, cont_cfg, bp_cfg) -> List[str]:
-    """Write every LaTeX table of the paper (placeholders where data are missing)."""
+def write_all_tables(runs: Optional[List[dict]], out_dir: str, cont_cfg, bp_cfg,
+                     controls: Sequence[str] = ()) -> List[str]:
+    """Write every LaTeX table of the paper (placeholders where data are missing).
+
+    ``controls`` are reference algorithms without LLM (e.g., RANDOM-BUDGET, DE, CMA-ES)
+    whose runs are in ``runs``; they enter the Holm correction and the Friedman test and
+    get their own tables ``controls_d<D>.tex``.
+    """
     os.makedirs(out_dir, exist_ok=True)
     written = []
     algos = list(cont_cfg.algorithms)
     order = ["LLM-CLONALG"] + [a for a in algos if a != "LLM-CLONALG"]
+    controls = [a for a in controls if a not in order]
     df = runs_frame(runs or [], "continuous") if runs else pd.DataFrame()
+    if len(df):
+        df = df[df["algorithm"].isin(order + controls) & df["dim"].isin(list(cont_cfg.dims))
+                & df["fid"].isin(list(cont_cfg.function_ids))]
     pt = pairwise_table(df) if len(df) else None
+    for d in (cont_cfg.dims if controls else ()):
+        name = os.path.join(out_dir, f"controls_d{d}.tex")
+        with open(name, "w") as fh:
+            fh.write(latex_continuous_table(
+                pt, ["LLM-CLONALG"] + controls, d, list(cont_cfg.function_ids), FUNCTION_NAMES,
+                f"tab:controls_d{d}",
+                rf"Reference algorithms without LLM, $D={d}$: mean (standard deviation) of the error "
+                rf"after {cont_cfg.max_evals} evaluations, {cont_cfg.runs} runs, with the same seeds. "
+                r"Symbols as in Table~\ref{tab:cont_d" + str(d) + r"}."))
+        written.append(name)
     for d in cont_cfg.dims:
         name = os.path.join(out_dir, f"continuous_d{d}.tex")
         with open(name, "w") as fh:
@@ -260,13 +280,14 @@ def write_all_tables(runs: Optional[List[dict]], out_dir: str, cont_cfg, bp_cfg)
                 pt, order, d, list(cont_cfg.function_ids), FUNCTION_NAMES, f"tab:cont_d{d}",
                 rf"Mean (standard deviation) of the error $f(\mathbf{{x}}_{{best}})-f^*$ after "
                 rf"{cont_cfg.max_evals} evaluations, $D={d}$, {cont_cfg.runs} runs. Symbols compare "
-                r"each algorithm with LLM-CLONALG (Wilcoxon rank-sum, Holm, $\alpha=0.05$): "
+                r"each algorithm with LLM-CLONALG (Wilcoxon rank-sum, Holm over all comparisons of "
+                r"the function, $\alpha=0.05$): "
                 r"$+$ LLM-CLONALG better, $-$ worse, $=$ no significant difference."))
         written.append(name)
     fr = friedman(df) if len(df) else None
     name = os.path.join(out_dir, "friedman.tex")
     with open(name, "w") as fh:
-        fh.write(latex_friedman_table(fr, order, "tab:friedman",
+        fh.write(latex_friedman_table(fr, order + controls, "tab:friedman",
                                       "Average Friedman ranks over all continuous problems and "
                                       "Holm-adjusted $p$-values against LLM-CLONALG."))
     written.append(name)
