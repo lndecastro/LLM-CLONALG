@@ -216,3 +216,21 @@ def test_sensitivity_and_controls_profiles():
     assert b is None and c.dims == (10,) and len(c.algorithms) == 10
     c, b = make_configs("controls")
     assert b is None and set(c.algorithms) == {"RANDOM-BUDGET", "DE", "CMA-ES"}
+
+
+def test_memory_variant_shows_m_solutions():
+    from llm_clonalg.experiment import run_continuous
+
+    class Spy(MockLLM):
+        longest = 0
+
+        def complete(self, messages, meta=None):
+            txt = messages[1]["content"]
+            if "Memory" in txt:
+                block = txt.split("Memory")[1].split("Antibodies")[0]
+                Spy.longest = max(Spy.longest, sum(1 for l in block.splitlines() if ". x=" in l))
+            return super().complete(messages, meta)
+
+    cont, _ = make_configs("sensitivity", continuous=dict(max_evals=150))
+    run_continuous("LLM-CLONALG@m=10", 1, 5, 0, cont, Spy(seed=0))
+    assert Spy.longest == 10

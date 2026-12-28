@@ -14,7 +14,7 @@ import os
 import threading
 import time
 import traceback
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import numpy as np
@@ -161,6 +161,9 @@ def run_continuous(algo: str, fid: int, dim: int, run: int, cfg: ContinuousConfi
     rho = over.get("rho", cfg.rho)
     r_max = over.get("r_max", cfg.r_max)
     n_memory = int(over.get("m", cfg.clonalg.n_memory))
+    ccfg = cfg.clonalg
+    if n_memory != ccfg.n_memory:  # the archive must hold as many solutions as the prompt shows
+        ccfg = replace(ccfg, n_memory=n_memory)
     if base == "CLONALG":
         res = clonalg(problem, rand, GaussianHypermutation(rho, r_max), cfg.clonalg, rng, ctx)
     elif base == "RANDOM-BUDGET":
@@ -169,7 +172,7 @@ def run_continuous(algo: str, fid: int, dim: int, run: int, cfg: ContinuousConfi
         op = LLMHypermutation(llm, rho=rho, r_max=r_max, n_memory=n_memory,
                               affinity_budget=(base != "LLM-CLONALG-fixed"),
                               enforce_budget=(base != "LLM-CLONALG-free"))
-        res = clonalg(problem, rand, op, cfg.clonalg, rng, ctx)
+        res = clonalg(problem, rand, op, ccfg, rng, ctx)
     elif base == "GA":
         res = real_coded_ga(problem, cfg.max_evals, rng, pop_size=cfg.ga_pop)
     elif base == "DE":
