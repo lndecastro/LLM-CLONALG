@@ -172,3 +172,47 @@ def test_cli_smoke_run_and_report(tmp_path):
     assert main(["run", "--profile", "smoke", "--out", out, "--workers", "2"]) == 0  # resume: nothing left
     assert main(["report", "--profile", "smoke", "--out", out]) == 0
     assert (tmp_path / "smoke" / "paper" / "tables" / "friedman.tex").exists()
+
+
+def test_random_budget_operator_stays_in_budget():
+    from llm_clonalg.operators import RandomBudgetHypermutation
+    rng = np.random.default_rng(0)
+    lo, hi = -5 * np.ones(10), 5 * np.ones(10)
+    parents = [rng.uniform(lo, hi) for _ in range(5)]
+    f_norm = np.linspace(1, 0, 5)
+    op = RandomBudgetHypermutation(rho=3.0, r_max=0.5)
+    out = op(parents, list(range(5)), f_norm, 4, {"lower": lo, "upper": hi}, rng)
+    alpha = mutation_intensity(f_norm, 3.0)
+    for x, clones, a in zip(parents, out, alpha):
+        k = max(1, int(np.ceil(a * 10)))
+        for c in clones:
+            delta = np.abs(c - x)
+            assert np.count_nonzero(delta) <= k
+            assert np.all(delta <= a * 0.5 * 10 + 1e-12)
+
+
+@pytest.mark.parametrize("algo", ["DE", "CMA-ES", "RANDOM-BUDGET", "CLONALG@rho=1", "CLONALG@r_max=0.25"])
+def test_control_algorithms_run(algo):
+    from llm_clonalg.experiment import run_continuous
+    cont, _ = make_configs("controls", continuous=dict(max_evals=300))
+    rec = run_continuous(algo, 1, 5, 0, cont, None)
+    assert rec["evals"] <= 300 and np.isfinite(rec["best_f"]) and rec["best_f"] < 50
+
+
+def test_variant_parsing_and_memory_free_prompt():
+    from llm_clonalg.experiment import is_llm_algorithm, split_variant
+    assert split_variant("LLM-CLONALG@rho=1") == ("LLM-CLONALG", {"rho": 1.0})
+    assert split_variant("CLONALG") == ("CLONALG", {})
+    assert is_llm_algorithm("LLM-CLONALG@m=0") and not is_llm_algorithm("CLONALG@rho=5")
+    op = LLMHypermutation(MockLLM(seed=0), n_memory=0)
+    lo, hi = -5 * np.ones(3), 5 * np.ones(3)
+    msgs, _ = op.build_messages([np.zeros(3)], [1.0], np.array([0.5]), 2,
+                                {"lower": lo, "upper": hi, "memory": [(np.ones(3), 0.5)]})
+    assert "Memory" not in msgs[1]["content"] and "memory" not in msgs[1]["content"]
+
+
+def test_sensitivity_and_controls_profiles():
+    c, b = make_configs("sensitivity")
+    assert b is None and c.dims == (10,) and len(c.algorithms) == 10
+    c, b = make_configs("controls")
+    assert b is None and set(c.algorithms) == {"RANDOM-BUDGET", "DE", "CMA-ES"}

@@ -94,6 +94,90 @@ def real_coded_ga(problem, max_evals: int, rng: np.random.Generator, pop_size: i
 
 
 # ---------------------------------------------------------------------------
+# Reference optimizers without LLM: DE and CMA-ES
+# ---------------------------------------------------------------------------
+class _Tracker:
+    def __init__(self, problem, max_evals):
+        self.problem, self.max_evals = problem, max_evals
+        self.evals, self.best_f, self.best_x, self.curve = 0, np.inf, None, []
+
+    def __call__(self, x):
+        f = float(self.problem(x))
+        self.evals += 1
+        if f < self.best_f:
+            self.best_f, self.best_x = f, np.array(x, dtype=float)
+        self.curve.append((self.evals, self.best_f))
+        return f
+
+    def result(self, gen, t0):
+        return {"best_f": self.best_f, "best_x": self.best_x, "evals": self.evals, "generations": gen,
+                "curve": self.curve, "stats": {}, "step_log": [], "time_s": time.time() - t0}
+
+
+def differential_evolution(problem, max_evals: int, rng: np.random.Generator, pop_size: int = 20,
+                           F: float = 0.5, CR: float = 0.9) -> Dict[str, Any]:
+    """DE/rand/1/bin (Storn and Price, 1997) with bounce-back to the box."""
+    t0 = time.time()
+    lo, hi = problem.lower, problem.upper
+    d = lo.size
+    ev = _Tracker(problem, max_evals)
+    pop = rng.uniform(lo, hi, size=(pop_size, d))
+    fit = np.array([ev(x) for x in pop])
+    gen = 0
+    while ev.evals < max_evals:
+        gen += 1
+        for i in range(pop_size):
+            if ev.evals >= max_evals:
+                break
+            a, b, c = rng.choice([j for j in range(pop_size) if j != i], size=3, replace=False)
+            v = pop[a] + F * (pop[b] - pop[c])
+            v = np.where(v < lo, lo + rng.random(d) * (pop[a] - lo), v)
+            v = np.where(v > hi, hi - rng.random(d) * (hi - pop[a]), v)
+            mask = rng.random(d) < CR
+            mask[rng.integers(d)] = True
+            u = np.where(mask, v, pop[i])
+            fu = ev(u)
+            if fu <= fit[i]:
+                pop[i], fit[i] = u, fu
+    return ev.result(gen, t0)
+
+
+def cma_es(problem, max_evals: int, rng: np.random.Generator, sigma0: float = 0.3) -> Dict[str, Any]:
+    """CMA-ES (pycma) with default settings and population size.
+
+    The initial mean is uniform in the box and the initial step size is
+    ``sigma0`` times the range of the variables. If a run meets a pycma stopping
+    criterion before the evaluation budget, it restarts from a new random mean.
+    """
+    import cma
+
+    t0 = time.time()
+    lo, hi = problem.lower, problem.upper
+    rng_range = float(np.max(hi - lo))
+    ev = _Tracker(problem, max_evals)
+    es = cma.CMAEvolutionStrategy(
+        rng.uniform(lo, hi).tolist(), sigma0 * rng_range,
+        {"bounds": [lo.tolist(), hi.tolist()], "maxfevals": max_evals, "verbose": -9,
+         "seed": int(rng.integers(1, 2**31 - 1))})
+    gen = 0
+    while ev.evals < max_evals:
+        xs = es.ask()
+        xs = xs[: max_evals - ev.evals]
+        fs = [ev(np.clip(x, lo, hi)) for x in xs]
+        gen += 1
+        if len(xs) < es.popsize:
+            break
+        es.tell(xs, fs)
+        if es.stop() and "maxfevals" not in es.stop():
+            # local convergence before the budget: restart from a new random mean
+            es = cma.CMAEvolutionStrategy(
+                rng.uniform(lo, hi).tolist(), sigma0 * rng_range,
+                {"bounds": [lo.tolist(), hi.tolist()], "maxfevals": max_evals - ev.evals,
+                 "verbose": -9, "seed": int(rng.integers(1, 2**31 - 1))})
+    return ev.result(gen, t0)
+
+
+# ---------------------------------------------------------------------------
 # LMEA (continuous adaptation)
 # ---------------------------------------------------------------------------
 SYSTEM_LMEA = (

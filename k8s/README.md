@@ -142,3 +142,19 @@ Once the results are safe, free the storage:
 ```powershell
 kubectl delete pvc -n fgcu-llm-ais llm-clonalg-results
 ```
+
+## F. Sensitivity study (after the paper run has finished)
+
+Start this only when the paper Job shows `Completed` and this branch is merged into `main`
+(the Job installs the code from `main`). It uses the same token and storage, and writes to
+`/data/sensitivity_nrp_gpt-oss`:
+
+```
+kubectl delete job -n fgcu-llm-ais llm-clonalg-paper
+kubectl apply -n fgcu-llm-ais -f https://raw.githubusercontent.com/lndecastro/LLM-CLONALG/main/k8s/job-sensitivity.yaml
+kubectl logs -n fgcu-llm-ais job/llm-clonalg-sensitivity --tail=3
+```
+
+It runs 6 LLM-CLONALG settings (rho = 1 and 5, r_max = 0.25 and 1, memory m = 0 and 10)
+on f1, f3, f10, and f15 at D = 10, 15 runs each: about 16,200 LLM queries (1.5 to 2.5 days).
+Copy the results back as in section E, replacing `paper_nrp_gpt-oss` with `sensitivity_nrp_gpt-oss`.
