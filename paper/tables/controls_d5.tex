@@ -1,0 +1,22 @@
+\begin{table*}[!t]
+\centering
+\caption{Reference algorithms without LLM, $D=5$: mean (standard deviation) of the error after 1000 evaluations, 30 runs, with the same seeds. Symbols as in Table~\ref{tab:cont_d5}.}
+\label{tab:controls_d5}
+\scriptsize
+\begin{tabular}{lcccc}
+\toprule
+Function & LLM-CLONALG & CMA-ES & DE & RANDOM-BUDGET \\
+\midrule
+$f_1$ Sphere & 4.05e-03 (4.59e-03) & \textbf{5.99e-11 (1.41e-10)} $-$ & 2.09e-04 (5.43e-04) $-$ & 1.78e-03 (1.24e-03) $=$ \\
+$f_2$ Ellipsoid & 1444.4 (1201.6) & \textbf{0.22 (0.496)} $-$ & 67.9 (303.2) $-$ & 156.2 (246.0) $-$ \\
+$f_3$ Rastrigin & 6.08 (2.54) & 6.09 (4.61) $=$ & 11.1 (3.17) $+$ & 8.38 (5.23) $=$ \\
+$f_8$ Rosenbrock & 7.55 (24) & \textbf{1.38 (1.5)} $-$ & 3.19 (5.28) $=$ & 3.11 (1.37) $=$ \\
+$f_{10}$ Rot. ellipsoid & 3069.8 (3913.2) & \textbf{47.6 (98.2)} $-$ & 88.9 (136.7) $-$ & 995.6 (918.5) $=$ \\
+$f_{15}$ Rot. Rastrigin & 19.6 (8.09) & \textbf{7.17 (4.58)} $-$ & 14.1 (4.03) $-$ & 13.8 (6) $-$ \\
+$f_{17}$ Schaffers F7 & 1.1 (0.679) & 0.12 (0.278) $-$ & \textbf{0.117 (0.0654)} $-$ & 1.44 (0.797) $=$ \\
+$f_{19}$ Griewank-Rosenbrock & \textbf{0.25 (0)} & 1.1 (0.556) $+$ & 1.59 (0.596) $+$ & 1.83 (0.604) $+$ \\
+\midrule
+$+/=/-$ & -- & 1/1/6 & 2/1/5 & 1/5/2 \\
+\bottomrule
+\end{tabular}
+\end{table*}

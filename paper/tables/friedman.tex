@@ -6,13 +6,16 @@
 \toprule
 Algorithm & Average rank & $p_{\mathrm{Holm}}$ \\
 \midrule
-LLM-CLONALG & \pending & \pending \\
-CLONALG & \pending & \pending \\
-GA & \pending & \pending \\
-LMEA & \pending & \pending \\
-LLM-CLONALG-fixed & \pending & \pending \\
+LLM-CLONALG & 4.06 & -- \\
+CLONALG & 5.94 & 0.152 \\
+GA & 3.69 & 1 \\
+LMEA & 7.25 & 0.00163 \\
+LLM-CLONALG-fixed & 4.75 & 1 \\
+CMA-ES & 1.75 & 0.0455 \\
+DE & 3.38 & 1 \\
+RANDOM-BUDGET & 5.19 & 0.776 \\
 \midrule
-\multicolumn{3}{l}{Friedman: \pending} \\
+\multicolumn{3}{l}{Friedman $\chi^2=52.92$, $p=3.85e-09$, 16 problems} \\
 \bottomrule
 \end{tabular}
 \end{table}
