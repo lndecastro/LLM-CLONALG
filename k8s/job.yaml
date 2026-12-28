@@ -1,5 +1,6 @@
 # Runs (or resumes) the paper experiments as a batch Job on the National Research Platform.
-# The process waits on the hosted LLM most of the time, so it requests little CPU.
+# The process waits on the hosted LLM most of the time, so it requests one core. NRP requires
+# limit/request ratios of at most 1.2 for CPU and memory.
 # If the pod is restarted or a run fails, the Job starts a new pod, which resumes from
 # /data/paper_nrp_gpt-oss/runs.jsonl and reuses the saved LLM replies in llm_cache.jsonl.
 apiVersion: batch/v1
@@ -34,10 +35,10 @@ spec:
               value: "Agg"
           resources:
             requests:
-              cpu: "500m"
+              cpu: "1"
               memory: 2Gi
             limits:
-              cpu: "2"
+              cpu: "1200m"
               memory: 2400Mi
           volumeMounts:
             - name: results

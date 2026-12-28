@@ -104,6 +104,45 @@ class GaussianHypermutation:
         return out
 
 
+class RandomBudgetHypermutation:
+    """Control for LLM-CLONALG: random clones inside the same affinity-scaled budget.
+
+    Each clone changes k_i randomly chosen coordinates, each by a uniform amount in
+    [-r_ij, r_ij], with k_i and r_i given by the same law as the LLM edit budget.
+    The difference between LLM-CLONALG and this operator measures what the LLM adds
+    beyond the budget and the projection.
+    """
+
+    name = "random-budget"
+
+    def __init__(self, rho: float = 3.0, r_max: float = 0.5):
+        self.rho = rho
+        self.r_max = r_max
+        self.stats = OperatorStats()
+
+    def reset(self):
+        self.stats = OperatorStats()
+
+    def __call__(self, parents, f_parents, f_norm, n_clones, ctx, rng):
+        lo, hi = ctx["lower"], ctx["upper"]
+        d = lo.size
+        alpha = mutation_intensity(f_norm, self.rho)
+        out = []
+        for x, a in zip(parents, alpha):
+            radius = a * self.r_max * (hi - lo)
+            k = max(1, int(math.ceil(a * d)))
+            clones = []
+            for _ in range(n_clones):
+                idx = rng.choice(d, size=k, replace=False)
+                c = x.copy()
+                c[idx] += rng.uniform(-radius[idx], radius[idx])
+                c = np.clip(c, lo, hi)
+                clones.append(c)
+                self.stats.step_log.append({"alpha": float(a), "step": float(np.max(np.abs(c - x) / (hi - lo)))})
+            out.append(clones)
+        return out
+
+
 # ---------------------------------------------------------------------------
 # LLM operator
 # ---------------------------------------------------------------------------
@@ -186,12 +225,13 @@ class LLMHypermutation:
             f"Problem: minimize an unknown function f of {d} real variables, {bounds_txt}. Lower f is better.",
             f"Generation {ctx.get('generation', 0)}; function evaluations used: {ctx.get('evals', 0)} of {ctx.get('max_evals', '?')}.",
             "",
-            "Memory (best solutions found so far, best first):",
         ]
-        for j, (xm, fm) in enumerate(ctx.get("memory", [])[: self.n_memory]):
-            lines.append(f"{j + 1}. x={_fmt_vec(xm, dec)}, f={fm:.6g}")
+        if self.n_memory > 0:
+            lines.append("Memory (best solutions found so far, best first):")
+            for j, (xm, fm) in enumerate(ctx.get("memory", [])[: self.n_memory]):
+                lines.append(f"{j + 1}. x={_fmt_vec(xm, dec)}, f={fm:.6g}")
+            lines.append("")
         lines += [
-            "",
             "Antibodies to hypermutate. Each one has an edit budget that is inversely "
             "proportional to its affinity: good antibodies get small, local edits and poor "
             "antibodies get large, exploratory edits.",
@@ -211,9 +251,13 @@ class LLMHypermutation:
         lines += [
             "",
             f"For each antibody, return {n_clones} distinct clones that respect its budget and that "
-            "you expect to have a lower f than the parent. Use the memory to infer promising "
-            "directions (for example, coordinates on which the best solutions agree, or a trend "
-            "between good and poor points), but keep the clones of one antibody diverse.",
+            "you expect to have a lower f than the parent. " + (
+                "Use the memory to infer promising "
+                "directions (for example, coordinates on which the best solutions agree, or a trend "
+                "between good and poor points), but keep the clones of one antibody diverse."
+                if self.n_memory > 0 else
+                "Use the antibodies to infer promising directions (for example, a trend between "
+                "good and poor points), but keep the clones of one antibody diverse."),
             f"Round every coordinate to {dec} decimals.",
             'Answer format: {"clones": {"0": [[x_1, ..., x_D], ...], "1": [...], ...}}',
         ]

@@ -31,8 +31,10 @@ def _run(args) -> int:
           flush=True)
     print(cont, flush=True)
     print(binp, flush=True)
-    if args.profile == "smoke":
-        inner = MockLLM(seed=0)
+    from .experiment import is_llm_algorithm
+    needs_llm = any(is_llm_algorithm(a) for a in cont.algorithms) or binp is not None
+    if args.profile == "smoke" or not needs_llm:
+        inner = MockLLM(seed=0)  # never called when no algorithm needs an LLM
     else:
         if not os.environ.get(prov["key_env"]):
             print(f"{prov['key_env']} is not set", file=sys.stderr)
@@ -48,7 +50,7 @@ def _run(args) -> int:
     runs = run_all(args.out, cont, binp, llm, workers=args.workers, progress=False,
                    heartbeat_s=args.heartbeat)
     expected = (len(cont.algorithms) * len(cont.dims) * len(cont.function_ids) * cont.runs
-                + len(binp.algorithms) * binp.runs)
+                + (len(binp.algorithms) * binp.runs if binp is not None else 0))
     done = sum(1 for r in runs if r.get("algorithm") not in ("BestFit", "FirstFit", "WorstFit"))
     print(f"finished: {done} of {expected} runs in {os.path.join(args.out, 'runs.jsonl')}", flush=True)
     print("billed usage:", inner.usage.as_dict(), flush=True)
@@ -86,7 +88,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m llm_clonalg")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run (or resume) the experiments")
-    r.add_argument("--profile", default="paper", choices=["smoke", "pilot", "paper"])
+    r.add_argument("--profile", default="paper", choices=["smoke", "pilot", "paper", "controls", "sensitivity"])
     r.add_argument("--provider", default="nrp", choices=["openai", "nrp"])
     r.add_argument("--model", default=None)
     r.add_argument("--out", required=True)
@@ -96,7 +98,7 @@ def main(argv=None) -> int:
     r.add_argument("--heartbeat", type=float, default=300.0, help="seconds between status lines")
     r.set_defaults(func=_run)
     q = sub.add_parser("report", help="build tables and figures from saved runs")
-    q.add_argument("--profile", default="paper", choices=["smoke", "pilot", "paper"])
+    q.add_argument("--profile", default="paper", choices=["smoke", "pilot", "paper", "controls", "sensitivity"])
     q.add_argument("--out", required=True)
     q.set_defaults(func=_report)
     args = p.parse_args(argv)

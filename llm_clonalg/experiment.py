@@ -20,16 +20,40 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 import numpy as np
 
 from . import binpacking as bp
-from .baselines import lmea, real_coded_ga
+from .baselines import cma_es, differential_evolution, lmea, real_coded_ga
 from .benchmarks import Problem, make_problem
 from .clonalg import CLONALGConfig, clonalg
 from .llm import LLMClient
-from .operators import GaussianHypermutation, LLMHypermutation
+from .operators import GaussianHypermutation, LLMHypermutation, RandomBudgetHypermutation
 
 CONTINUOUS_ALGORITHMS = ["CLONALG", "GA", "LMEA", "LLM-CLONALG", "LLM-CLONALG-fixed"]
 BINPACKING_ALGORITHMS = ["CLONALG-param", "GA-param", "LMEA-code", "LLM-CLONALG-code"]
 LLM_ALGORITHMS = {"LMEA", "LLM-CLONALG", "LLM-CLONALG-fixed", "LLM-CLONALG-free",
                   "LMEA-code", "LLM-CLONALG-code"}
+# Reference algorithms without LLM, requested by reviewers' standards (Sec. "Controls").
+CONTROL_ALGORITHMS = ["RANDOM-BUDGET", "DE", "CMA-ES"]
+# One-at-a-time sensitivity around the defaults (rho=3, r_max=0.5, m=5); the defaults
+# themselves come from the paper run (same seeds). "@" separates the base algorithm
+# from the parameter it changes; for CLONALG, r_max is the Gaussian sigma_max.
+SENSITIVITY_LLM = ["LLM-CLONALG@rho=1", "LLM-CLONALG@rho=5", "LLM-CLONALG@r_max=0.25",
+                   "LLM-CLONALG@r_max=1", "LLM-CLONALG@m=0", "LLM-CLONALG@m=10"]
+SENSITIVITY_CLASSICAL = ["CLONALG@rho=1", "CLONALG@rho=5", "CLONALG@r_max=0.25", "CLONALG@r_max=1"]
+
+
+def split_variant(algo: str):
+    """'LLM-CLONALG@rho=1' -> ('LLM-CLONALG', {'rho': 1.0})."""
+    if "@" not in algo:
+        return algo, {}
+    base, spec = algo.split("@", 1)
+    over = {}
+    for item in spec.split(","):
+        k, v = item.split("=")
+        over[k.strip()] = float(v)
+    return base, over
+
+
+def is_llm_algorithm(algo: str) -> bool:
+    return split_variant(algo)[0] in LLM_ALGORITHMS
 
 
 @dataclass
@@ -86,6 +110,13 @@ PROFILES = {
         binpacking=dict(runs=2, max_evals=60)),
     # Configuration reported in the paper.
     "paper": dict(continuous=dict(), binpacking=dict()),
+    # Reference algorithms without LLM on the paper's problems (runs in minutes).
+    "controls": dict(continuous=dict(algorithms=tuple(CONTROL_ALGORITHMS)), binpacking=None),
+    # Parameter sensitivity on four landscapes at D=10 (about 16,200 LLM queries).
+    "sensitivity": dict(
+        continuous=dict(function_ids=(1, 3, 10, 15), dims=(10,), runs=15,
+                        algorithms=tuple(SENSITIVITY_CLASSICAL + SENSITIVITY_LLM)),
+        binpacking=None),
 }
 
 
@@ -93,6 +124,8 @@ def make_configs(profile: str = "pilot", **overrides):
     p = PROFILES[profile]
     c = ContinuousConfig(**{**p["continuous"], **overrides.get("continuous", {})})
     c.clonalg.max_evals = c.max_evals
+    if p["binpacking"] is None:
+        return c, None
     b = BinPackingConfig(**{**p["binpacking"], **overrides.get("binpacking", {})})
     b.clonalg.max_evals = b.max_evals
     return c, b
@@ -124,16 +157,26 @@ def run_continuous(algo: str, fid: int, dim: int, run: int, cfg: ContinuousConfi
         return [rng_.uniform(lo, hi) for _ in range(n)]
 
     ctx = {"lower": lo, "upper": hi, "run_key": run_key}
-    if algo == "CLONALG":
-        res = clonalg(problem, rand, GaussianHypermutation(cfg.rho, cfg.r_max), cfg.clonalg, rng, ctx)
-    elif algo.startswith("LLM-CLONALG"):
-        op = LLMHypermutation(llm, rho=cfg.rho, r_max=cfg.r_max, n_memory=cfg.clonalg.n_memory,
-                              affinity_budget=(algo != "LLM-CLONALG-fixed"),
-                              enforce_budget=(algo != "LLM-CLONALG-free"))
+    base, over = split_variant(algo)
+    rho = over.get("rho", cfg.rho)
+    r_max = over.get("r_max", cfg.r_max)
+    n_memory = int(over.get("m", cfg.clonalg.n_memory))
+    if base == "CLONALG":
+        res = clonalg(problem, rand, GaussianHypermutation(rho, r_max), cfg.clonalg, rng, ctx)
+    elif base == "RANDOM-BUDGET":
+        res = clonalg(problem, rand, RandomBudgetHypermutation(rho, r_max), cfg.clonalg, rng, ctx)
+    elif base.startswith("LLM-CLONALG"):
+        op = LLMHypermutation(llm, rho=rho, r_max=r_max, n_memory=n_memory,
+                              affinity_budget=(base != "LLM-CLONALG-fixed"),
+                              enforce_budget=(base != "LLM-CLONALG-free"))
         res = clonalg(problem, rand, op, cfg.clonalg, rng, ctx)
-    elif algo == "GA":
+    elif base == "GA":
         res = real_coded_ga(problem, cfg.max_evals, rng, pop_size=cfg.ga_pop)
-    elif algo == "LMEA":
+    elif base == "DE":
+        res = differential_evolution(problem, cfg.max_evals, rng, pop_size=cfg.ga_pop)
+    elif base == "CMA-ES":
+        res = cma_es(problem, cfg.max_evals, rng)
+    elif base == "LMEA":
         res = lmea(problem, llm, cfg.max_evals, rng, pop_size=cfg.lmea_pop,
                    n_offspring=cfg.lmea_offspring, patience=cfg.lmea_patience, run_key=run_key)
     else:
@@ -293,7 +336,7 @@ def run_all(out_dir: str, cont: Optional[ContinuousConfig], binp: Optional[BinPa
                 with open(path, "a") as fh:
                     for rec in binpacking_reference(bctx):
                         fh.write(json.dumps(rec, default=_json_default) + "\n")
-    needs_llm = any(j[1] in LLM_ALGORITHMS for j in jobs)
+    needs_llm = any(is_llm_algorithm(j[1]) for j in jobs)
     if needs_llm and llm is None:
         raise ValueError("LLM-based algorithms requested but no LLM client was given")
 
