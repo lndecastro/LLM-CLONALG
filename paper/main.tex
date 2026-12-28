@@ -153,7 +153,7 @@ LLM-CLONALG keeps the structure of CLONALG \cite{deCastro2002clonalg} and replac
 \While{evaluations $< E_{\max}$}
   \State $S \gets$ the $n$ antibodies of $P$ with lowest $f$
   \ForAll{$\x_i\in S$} \Comment{edit budget, Eqs.~(\ref{eq:norm})--(\ref{eq:budget})}
-    \State $\bar f_i \gets (f_{\max}-f(\x_i))/(f_{\max}-f_{\min})$; \ $\alpha_i \gets e^{-\rho \bar f_i}$
+    \State $\bar f_i \gets (n-r_i)/(n-1)$, with $r_i$ the rank of $\x_i$ in $S$; \ $\alpha_i \gets e^{-\rho \bar f_i}$
     \State $\rr_i \gets \alpha_i r_{\max}(\ub-\lb)$; \ $k_i \gets \lceil \alpha_i D\rceil$
   \EndFor
   \State $C \gets \mathrm{LLM}(\mathrm{prompt}(M, \{(\x_i, f(\x_i), k_i, \rr_i)\}_{i\in S}, N_c))$
@@ -194,7 +194,7 @@ A clone $\mathbf{c}$ of $\x_i$ respects the budget if it belongs to the set
 \mathcal{E}_i=\big\{\mathbf{c}\in\Omega : |c_j-x_{ij}|\le r_{ij}\ \forall j,\ \ \|\mathbf{c}-\x_i\|_0\le k_i\big\},
 \label{eq:edit}
 \end{equation}
-that is, it changes at most $k_i$ of the $D$ variables, and no variable by more than $r_{ij}$. The best antibody of the population may thus change only $\lceil e^{-\rho}D\rceil$ variables within a small radius, whereas the worst selected antibodies may change all variables within a radius of $r_{\max}$ times the range. The radius plays the role of the step size of the Gaussian operator, and the sparsity level plays the role of a per-variable mutation probability; both scale with the same intensity $\alpha_i$.
+that is, it changes at most $k_i$ of the $D$ variables, and no variable by more than $r_{ij}$. The best selected antibody may thus change only $\lceil e^{-\rho}D\rceil$ variables within a small radius, whereas the worst selected antibody may change all variables within a radius of $r_{\max}$ times the range. The radius plays the role of the step size of the Gaussian operator, and the sparsity level plays the role of a per-variable mutation probability; both scale with the same intensity $\alpha_i$.
 
 \subsection{Prompt Design}
 \label{sec:prompt}
@@ -228,7 +228,7 @@ The same algorithm applies when antibodies are programs. In the bin packing task
 L_i=\max\big(1,\lceil \alpha_i L_{\max}\rceil\big),
 \label{eq:lines}
 \end{equation}
-measured by a line-based difference between parent and clone. A program cannot be projected onto a budget, so clones that change more than $L_i$ lines are discarded without evaluation; the compliance rate is logged as before. The initial population contains the best fit heuristic and $N-1$ heuristics written by the model, and receptor editing asks the model for $d$ new heuristics. Programs are executed in separate processes, with a restricted set of built-in functions, only \texttt{numpy} and \texttt{math} as importable modules, and a time limit.
+measured by a line-based difference between parent and clone after comments and docstrings are removed, so that only changed statements count. A program cannot be projected onto a budget, so clones that change more than $L_i$ lines are discarded without evaluation; the compliance rate is logged as before. The initial population contains the best fit heuristic and $N-1$ heuristics written by the model, and receptor editing asks the model for $d$ new heuristics. Programs are executed in separate processes, with a restricted set of built-in functions, only \texttt{numpy} and \texttt{math} as importable modules, and a time limit.
 
 \subsection{Number of Queries}
 
