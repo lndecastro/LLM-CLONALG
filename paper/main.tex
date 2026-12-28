@@ -50,7 +50,7 @@ The clonal selection algorithm (CLONALG) is an artificial immune system in which
 \end{abstract}
 
 \begin{IEEEkeywords}
-Artificial immune systems, clonal selection, CLONALG, hypermutation, large language models, evolutionary computation, black-box optimization, automatic heuristic design.
+Artificial immune systems, clonal selection, CLONALG, hypermutation, large language models, evolutionary computation, heuristic optimization, automatic heuristic design.
 \end{IEEEkeywords}
 
 % =====================================================================
@@ -71,7 +71,7 @@ In this paper, we propose LLM-CLONALG, a clonal selection algorithm in which an 
 \item \emph{An open implementation.} A Python package and a Colab notebook reproduce every table and figure of the paper. They also report the number of queries and tokens used and estimate the monetary cost of each experiment in advance.
 \end{enumerate}
 
-It is not our goal to show that LLMs are the best tool for continuous black-box optimization, a field in which mature methods are hard to beat, but to show that an immune principle can discipline the variation produced by a language model and that this discipline can be measured. The low evaluation budgets adopted here reflect the setting in which LLM-based operators are most likely to be useful, namely expensive problems in which each evaluation costs far more than a query.
+It is not our goal to show that LLMs are the best tool for continuous heuristic optimization, a field in which mature methods are hard to beat, but to show that an immune principle can discipline the variation produced by a language model and that this discipline can be measured. The low evaluation budgets adopted here reflect the setting in which LLM-based operators are most likely to be useful, namely expensive problems in which each evaluation costs far more than a query.
 
 This paper is organized as follows. Section~\ref{sec:background} reviews clonal selection, CLONALG, and the use of LLMs as variation operators. Section~\ref{sec:method} introduces LLM-CLONALG, its edit budget, and its prompts. Section~\ref{sec:setup} describes the benchmarks, baselines, budgets, and statistical procedures. Section~\ref{sec:results} presents the results, and Section~\ref{sec:discussion} discusses theoretical and practical aspects of the approach, including its scope and limitations. The paper is concluded in Section~\ref{sec:conclusion}.
 
@@ -105,7 +105,7 @@ This section introduces LLM-CLONALG. It starts with an overview of the algorithm
 
 \subsection{Overview}
 
-LLM-CLONALG keeps the structure of CLONALG \cite{deCastro2002clonalg} and replaces only its hypermutation operator (Fig.~\ref{fig:overview} and Algorithm~\ref{alg:llmclonalg}). Consider the minimization of $f:\Omega\to\mathbb{R}$ with $\Omega=[\lb,\ub]\subset\mathbb{R}^D$. The algorithm proceeds as follows:
+LLM-CLONALG keeps the structure of CLONALG \cite{deCastro2002clonalg} and replaces only its hypermutation operator (Fig.~\ref{fig:overview} and Algorithm~\ref{alg:llmclonalg}). Consider the minimization of $f:\Omega\to\mathbb{R}$, where $D$ is the number of variables and $\Omega=[\lb,\ub]\subset\mathbb{R}^D$ is the search space, a box defined by the vector of lower limits $\lb=(l_1,\dots,l_D)$ and the vector of upper limits $\ub=(u_1,\dots,u_D)$, so that each variable satisfies $l_j\le x_j\le u_j$. The vector $\ub-\lb$ contains the range of each variable and is used below to express step sizes as fractions of the range. For the BBOB functions, $l_j=-5$ and $u_j=5$ for every $j$. The algorithm proceeds as follows:
 \begin{enumerate}
 \item \emph{Initialization:} create a population $P$ of $N$ antibodies sampled uniformly in $\Omega$, evaluate them, and store the best solutions found in a memory $M$ of size $m$.
 \item \emph{Selection:} select the $n$ antibodies of highest affinity (lowest $f$).
@@ -153,7 +153,7 @@ LLM-CLONALG keeps the structure of CLONALG \cite{deCastro2002clonalg} and replac
 \While{evaluations $< E_{\max}$}
   \State $S \gets$ the $n$ antibodies of $P$ with lowest $f$
   \ForAll{$\x_i\in S$} \Comment{edit budget, Eqs.~(\ref{eq:norm})--(\ref{eq:budget})}
-    \State $\bar f_i \gets (n-r_i)/(n-1)$, with $r_i$ the rank of $\x_i$ in $S$; \ $\alpha_i \gets e^{-\rho \bar f_i}$
+    \State $\bar f_i \gets (n-q_i)/(n-1)$, with $q_i$ the rank of $\x_i$ in $S$; \ $\alpha_i \gets e^{-\rho \bar f_i}$
     \State $\rr_i \gets \alpha_i r_{\max}(\ub-\lb)$; \ $k_i \gets \lceil \alpha_i D\rceil$
   \EndFor
   \State $C \gets \mathrm{LLM}(\mathrm{prompt}(M, \{(\x_i, f(\x_i), k_i, \rr_i)\}_{i\in S}, N_c))$
@@ -174,33 +174,35 @@ LLM-CLONALG keeps the structure of CLONALG \cite{deCastro2002clonalg} and replac
 
 In the original CLONALG, the affinity of each antibody is normalized to $[0,1]$ over the whole population by min-max scaling \cite{deCastro2002clonalg}. Under receptor editing, however, the $d$ new random antibodies usually have very poor objective values and stretch the range $f_{\max}-f_{\min}$. All $n$ selected antibodies then receive a normalized affinity close to one and, therefore, nearly the same minimal mutation intensity. In pilot runs, this collapse gave every selected antibody the smallest possible budget. For this reason, both CLONALG and LLM-CLONALG in this paper normalize the affinity by rank among the $n$ selected antibodies:
 \begin{equation}
-\bar f_i = \frac{n-r_i}{n-1}\in[0,1],
+\bar f_i = \frac{n-q_i}{n-1}\in[0,1],
 \label{eq:norm}
 \end{equation}
-where $r_i\in\{1,\dots,n\}$ is the rank of antibody $i$ among the selected ones ($r_i=1$ for the lowest $f$; tied antibodies share their average rank), so the best selected antibody has $\bar f_i=1$ and the worst has $\bar f_i=0$. The mutation intensity is
+where $\bar f_i$ is the normalized affinity of antibody $i$, $n$ is the number of selected antibodies, and $q_i\in\{1,\dots,n\}$ is the rank of antibody $i$ among them ($q_i=1$ for the lowest $f$; tied antibodies share their average rank), so the best selected antibody has $\bar f_i=1$ and the worst has $\bar f_i=0$. The mutation intensity is
 \begin{equation}
 \alpha_i = \exp(-\rho\,\bar f_i)\in[e^{-\rho},1],
 \label{eq:alpha}
 \end{equation}
-which decreases with affinity \cite{deCastro2002clonalg}. In the classical operator used here as a baseline, each clone is $\mathbf{c}=\x_i+\alpha_i\sigma_{\max}(\ub-\lb)\odot\mathbf{z}$, with $\mathbf{z}\sim\mathcal{N}(\mathbf{0},\mathbf{I})$ and $\odot$ the elementwise product.
+where $\alpha_i$ is the mutation intensity of antibody $i$ and $\rho>0$ is the decay parameter, which sets how fast the intensity falls as the affinity grows. The intensity thus decreases with affinity \cite{deCastro2002clonalg}: the best selected antibody receives $\alpha_i=e^{-\rho}$ (0.05 for $\rho=3$) and the worst selected antibody receives $\alpha_i=1$. In the classical operator used here as a baseline, each clone is $\mathbf{c}=\x_i+\alpha_i\sigma_{\max}(\ub-\lb)\odot\mathbf{z}$, where $\sigma_{\max}$ is the largest standard deviation as a fraction of the range, $\mathbf{z}\sim\mathcal{N}(\mathbf{0},\mathbf{I})$ is a vector of standard normal numbers, and $\odot$ is the elementwise product.
 
-An LLM cannot sample from a prescribed distribution, but it can follow an explicit constraint. LLM-CLONALG therefore turns $\alpha_i$ into an edit budget with two components: a radius and a sparsity level,
+An LLM cannot sample from a prescribed distribution, but it can follow an explicit constraint. LLM-CLONALG therefore turns $\alpha_i$ into an \emph{edit budget}. In this paper, the edit budget of an antibody is the largest change that any of its clones may make with respect to it, that is, how far a clone may move away from its parent. It plays the role of the mutation rate of CLONALG, but it is expressed as a limit that can be written in a prompt and checked afterwards, instead of as the variance of a random perturbation. The budget has two components, a radius and a sparsity level:
 \begin{equation}
-\rr_i = \alpha_i\, r_{\max}\,(\ub-\lb), \qquad k_i=\lceil \alpha_i D\rceil .
+\rr_i = \alpha_i\, r_{\max}\,(\ub-\lb), \qquad k_i=\lceil \alpha_i D\rceil ,
 \label{eq:budget}
 \end{equation}
+where $\rr_i=(r_{i1},\dots,r_{iD})$ is the radius vector of antibody $i$, whose component $r_{ij}$ is the largest change allowed in variable $j$; $r_{\max}\in(0,1]$ is the largest radius, as a fraction of the range, given to the antibody of lowest affinity ($\alpha_i=1$); $(\ub-\lb)$ is the vector of ranges of the variables; $k_i$ is the sparsity level, that is, the largest number of variables that a clone may change; and $\lceil\cdot\rceil$ rounds up to the next integer, so that every antibody may change at least one variable. For example, with $D=10$, $l_j=-5$, $u_j=5$, $r_{\max}=0.5$, and $\rho=3$, the best selected antibody ($\alpha_i\approx0.05$) may change one variable by at most 0.25, whereas the worst selected antibody ($\alpha_i=1$) may change all ten variables by up to 5.
+
 A clone $\mathbf{c}$ of $\x_i$ respects the budget if it belongs to the set
 \begin{equation}
 \mathcal{E}_i=\big\{\mathbf{c}\in\Omega : |c_j-x_{ij}|\le r_{ij}\ \forall j,\ \ \|\mathbf{c}-\x_i\|_0\le k_i\big\},
 \label{eq:edit}
 \end{equation}
-that is, it changes at most $k_i$ of the $D$ variables, and no variable by more than $r_{ij}$. The best selected antibody may thus change only $\lceil e^{-\rho}D\rceil$ variables within a small radius, whereas the worst selected antibody may change all variables within a radius of $r_{\max}$ times the range. The radius plays the role of the step size of the Gaussian operator, and the sparsity level plays the role of a per-variable mutation probability; both scale with the same intensity $\alpha_i$.
+where $\mathcal{E}_i$ is the set of admissible clones of antibody $i$; $\mathbf{c}=(c_1,\dots,c_D)$ is a candidate clone; $x_{ij}$ is the value of variable $j$ in antibody $\x_i$; $|c_j-x_{ij}|$ is the change of variable $j$; and $\|\mathbf{c}-\x_i\|_0$, the so-called $\ell_0$ norm, counts the variables in which the clone differs from its parent. A clone is admissible if it lies in the search space, changes at most $k_i$ of the $D$ variables, and changes no variable by more than $r_{ij}$. The best selected antibody may thus change only $\lceil e^{-\rho}D\rceil$ variables within a small radius, whereas the worst selected antibody may change all variables within a radius of $r_{\max}$ times the range. The radius plays the role of the step size of the Gaussian operator, and the sparsity level plays the role of a per-variable mutation probability; both scale with the same intensity $\alpha_i$.
 
 \subsection{Prompt Design}
 \label{sec:prompt}
 
 The prompt has four parts, all written in plain text (the exact templates are in the repository):
-(1) a system message stating that the model is the hypermutation operator of a clonal selection algorithm that minimizes an unknown black-box function, and that it only sees evaluated points;
+(1) a system message stating that the model is the hypermutation operator of a clonal selection algorithm that minimizes an unknown black-box function (the wording of the prompt), and that it only sees evaluated points;
 (2) the problem description, namely the dimension, the bounds, and the number of evaluations already used;
 (3) the memory $M$, that is, the $m$ best solutions found so far with their objective values, sorted from best to worst; and
 (4) the antibodies selected for cloning, each with its objective value, its rank, and its budget in words (for example, ``change at most 2 of the 10 coordinates, each by at most 0.2500'').
@@ -216,7 +218,7 @@ The model may ignore the budget. Each proposed clone is therefore projected onto
 \Pi_i(\mathbf{c}) = \mathrm{clip}_\Omega\!\Big(\x_i + \mathrm{top}_{k_i}\big(\mathrm{clip}_{[-\rr_i,\rr_i]}(\mathbf{c}-\x_i)\big)\Big),
 \label{eq:proj}
 \end{equation}
-where $\mathrm{clip}$ truncates each component to the given interval and $\mathrm{top}_{k}$ keeps the $k$ components with the largest change relative to $\rr_i$ and sets the others to zero. A proposal is called \emph{compliant} if $\Pi_i(\mathbf{c})=\mathbf{c}$. The compliance rate, the fraction of compliant proposals, measures how well the model follows the immune constraint, and it is reported for every experiment. Projection guarantees that the inverse-affinity law holds exactly, whatever the model does; the ablation LLM-CLONALG-fixed, described in Section~\ref{sec:setup}, removes the dependence of the budget on affinity while keeping everything else.
+where $\Pi_i(\mathbf{c})$ is the clone actually used by the algorithm; $\mathbf{c}-\x_i$ is the vector of changes proposed by the model; $\mathrm{clip}_{[-\rr_i,\rr_i]}$ truncates each change $c_j-x_{ij}$ to the interval $[-r_{ij},r_{ij}]$, which enforces the radius; $\mathrm{top}_{k_i}$ keeps the $k_i$ changes that are largest relative to their radii and sets the others to zero, which enforces the sparsity level; and $\mathrm{clip}_\Omega$ truncates each variable to $[l_j,u_j]$, which keeps the clone in the search space. In words, the projection moves a proposal that exceeds the budget to an admissible clone close to it, instead of discarding it. For example, if $\x_i=(1.0,2.0,-0.5)$, $r_{ij}=0.25$, $k_i=1$, and the model proposes $\mathbf{c}=(1.4,2.1,-0.5)$, the changes $(0.4,0.1,0)$ are first truncated to $(0.25,0.1,0)$, only the largest is kept, $(0.25,0,0)$, and the clone used is $(1.25,2.0,-0.5)$. A proposal is called \emph{compliant} if $\Pi_i(\mathbf{c})=\mathbf{c}$, that is, if the model already respected the budget. The compliance rate, the fraction of compliant proposals, measures how well the model follows the immune constraint, and it is reported for every experiment. Projection guarantees that the inverse-affinity law holds exactly, whatever the model does; the ablation LLM-CLONALG-fixed, described in Section~\ref{sec:setup}, removes the dependence of the budget on affinity while keeping everything else.
 
 Two safeguards keep the algorithm running when the model fails. If the answer cannot be parsed, or if an antibody receives fewer than $N_c$ distinct valid clones, the missing clones are generated by Gaussian hypermutation with the same intensity $\alpha_i$; and clones identical to their parent are discarded. The number of clones produced by this fallback is logged, so that the contribution of the LLM can be separated from that of the classical operator.
 
@@ -228,7 +230,7 @@ The same algorithm applies when antibodies are programs. In the bin packing task
 L_i=\max\big(1,\lceil \alpha_i L_{\max}\rceil\big),
 \label{eq:lines}
 \end{equation}
-measured by a line-based difference between parent and clone after comments and docstrings are removed, so that only changed statements count. A program cannot be projected onto a budget, so clones that change more than $L_i$ lines are discarded without evaluation; the compliance rate is logged as before. The initial population contains the best fit heuristic and $N-1$ heuristics written by the model, and receptor editing asks the model for $d$ new heuristics. Programs are executed in separate processes, with a restricted set of built-in functions, only \texttt{numpy} and \texttt{math} as importable modules, and a time limit.
+where $L_i$ is the largest number of lines that a clone of program $i$ may change and $L_{\max}$ is the number of lines that the antibody of lowest affinity may change. The changed lines are measured by a line-based difference between parent and clone after comments and docstrings are removed, so that only changed statements count. A program cannot be projected onto a budget, so clones that change more than $L_i$ lines are discarded without evaluation; the compliance rate is logged as before. The initial population contains the best fit heuristic and $N-1$ heuristics written by the model, and receptor editing asks the model for $d$ new heuristics. Programs are executed in separate processes, with a restricted set of built-in functions, only \texttt{numpy} and \texttt{math} as importable modules, and a time limit.
 
 \subsection{Number of Queries}
 
