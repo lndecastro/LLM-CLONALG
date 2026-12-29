@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 
-from .llm import LLMClient, approx_tokens, extract_json
+from .llm import LLMClient, LLMUnavailable, approx_tokens, extract_json
 
 
 def normalized_affinity(f: Sequence[float]) -> np.ndarray:
@@ -295,6 +295,8 @@ class LLMHypermutation:
                 proposals = parsed.get("clones", {}) if isinstance(parsed, dict) else {}
                 if isinstance(proposals, list):  # tolerate a list ordered by id
                     proposals = {str(j): v for j, v in enumerate(proposals)}
+            except LLMUnavailable:
+                raise  # an outage is not a failure of the model: the run is repeated
             except Exception:
                 self.stats.failed_queries += 1
                 proposals = {}

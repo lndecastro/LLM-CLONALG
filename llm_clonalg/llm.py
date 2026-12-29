@@ -87,6 +87,15 @@ def extract_json(text: str) -> Any:
     raise ValueError("No JSON found in LLM response")
 
 
+class LLMUnavailable(RuntimeError):
+    """The endpoint gave no answer (outage, rate limit, rejected request).
+
+    Raised only by a ``strict`` client. The operators do not replace such a query by
+    Gaussian clones: the run is abandoned and repeated later, so an outage of a shared
+    service is never counted as a failure of the model.
+    """
+
+
 class LLMClient:
     """Base interface."""
 
@@ -110,6 +119,17 @@ PROVIDERS = {
             "model": "gpt-oss", "timeout": 600.0, "reasoning_effort": "low"},
 }
 
+#: Models of the multi-model study (names served by NRP; checkpoints from its models page,
+#: read on Dec 29, 2026). Each model runs at its lowest documented reasoning effort; gemma
+#: has no effort levels, only thinking on (the default) or off, so it keeps the default.
+NRP_MODELS = {
+    "gpt-oss": {"checkpoint": "openai/gpt-oss-120b", "reasoning_effort": "low"},
+    "qwen": {"checkpoint": "Qwen/Qwen3.8-Flash-Next-FP8", "reasoning_effort": "low"},
+    "gemma": {"checkpoint": "google/gemma-4-31B-it-qat-w4a16-ct", "reasoning_effort": None},
+    "deepseek": {"checkpoint": "deepseek-ai/DeepSeek-V4.1-Flash-1214", "reasoning_effort": None,
+                 "extra_body": {"chat_template_kwargs": {"reasoning_effort": "low"}}},
+}
+
 
 class OpenAIClient(LLMClient):
     """Chat Completions client with retries and JSON mode.
@@ -122,7 +142,9 @@ class OpenAIClient(LLMClient):
                  max_tokens: Optional[int] = 4096, json_mode: bool = True,
                  max_retries: int = 6, timeout: float = 120.0, api_key: Optional[str] = None,
                  reasoning_effort: Optional[str] = None, base_url: Optional[str] = None,
-                 key_env: str = "OPENAI_API_KEY"):
+                 key_env: str = "OPENAI_API_KEY", extra_body: Optional[Dict[str, Any]] = None,
+                 strict: bool = False, give_up_s: float = 3 * 3600.0,
+                 call_log: Optional[str] = None):
         super().__init__()
         from openai import OpenAI  # imported lazily so tests run without the SDK
 
@@ -138,6 +160,11 @@ class OpenAIClient(LLMClient):
         self.json_mode = json_mode
         self.max_retries = max_retries
         self.reasoning_effort = reasoning_effort
+        self.extra_body = extra_body
+        self.strict = strict      # wait for the service, then raise LLMUnavailable (see there)
+        self.give_up_s = give_up_s
+        self.call_log = call_log  # JSON-lines file with one record per answered query
+        self._log_lock = threading.Lock()
         self.retries = 0          # failed attempts that were retried (timeouts, rate limits, ...)
         self.last_error = ""      # last error message, for progress displays
         self.latencies: List[float] = []  # seconds per successful call
@@ -147,7 +174,7 @@ class OpenAIClient(LLMClient):
         u = self.usage
         lat = self.latencies[-50:]
         avg = f"{sum(lat) / len(lat):.0f}s" if lat else "-"
-        msg = f"llm ok={u.calls - u.failures} failed={u.failures} retries={self.retries} avg={avg}"
+        msg = f"{self.model}: llm ok={u.calls - u.failures} failed={u.failures} retries={self.retries} avg={avg}"
         if self.last_error:
             msg += f" last_error={self.last_error[:60]}"
         return msg
@@ -163,15 +190,28 @@ class OpenAIClient(LLMClient):
             kwargs["response_format"] = {"type": "json_object"}
         if self.reasoning_effort:
             kwargs["reasoning_effort"] = self.reasoning_effort
+        if self.extra_body:
+            kwargs["extra_body"] = self.extra_body
         delay = 2.0
         last_err: Optional[Exception] = None
-        for _ in range(self.max_retries):
+        start = time.time()
+        attempts = rejected = 0
+        dropped: List[str] = []   # options the endpoint refused, kept in the call log
+        while True:
+            if self.strict:
+                if rejected >= self.max_retries or time.time() - start > self.give_up_s:
+                    break
+            elif attempts >= self.max_retries:
+                break
+            attempts += 1
             try:
                 t0 = time.time()
                 resp = self._client.chat.completions.create(**kwargs)
-                self.latencies.append(time.time() - t0)
+                seconds = time.time() - t0
+                self.latencies.append(seconds)
                 text = resp.choices[0].message.content or ""
                 u = getattr(resp, "usage", None)
+                self._log_call(meta, resp, u, seconds, attempts, dropped)
                 self.usage.add(getattr(u, "prompt_tokens", 0) or 0,
                                getattr(u, "completion_tokens", 0) or 0)
                 return text
@@ -181,21 +221,44 @@ class OpenAIClient(LLMClient):
                 self.retries += 1
                 self.last_error = f"{type(err).__name__}: {err}".replace("\n", " ")
                 if "reasoning_effort" in msg and "reasoning_effort" in kwargs:
+                    dropped.append("reasoning_effort")
                     kwargs.pop("reasoning_effort")  # endpoint or model without this option
                     continue
                 if "temperature" in msg and "temperature" in kwargs:
+                    dropped.append("temperature")
                     kwargs.pop("temperature")  # some reasoning models reject it
                     continue
                 if "response_format" in msg and "response_format" in kwargs:
+                    dropped.append("response_format")
                     kwargs.pop("response_format")  # endpoint without JSON mode; prompts still ask for JSON
                     continue
                 if "max_completion_tokens" in msg and "max_completion_tokens" in kwargs:
                     kwargs["max_tokens"] = kwargs.pop("max_completion_tokens")  # older servers
                     continue
+                if getattr(err, "status_code", None) in (400, 401, 403, 404, 422):
+                    rejected += 1  # waiting does not help, unlike with 429 or 5xx
                 time.sleep(delay + random.random())
                 delay = min(delay * 2, 60.0)
         self.usage.add(0, 0, failed=True)
+        if self.strict:
+            raise LLMUnavailable(f"{self.model}: no answer: {last_err}")
         raise RuntimeError(f"OpenAI call failed after retries: {last_err}")
+
+
+    def _log_call(self, meta, resp, usage, seconds, attempts, dropped):
+        if not self.call_log:
+            return
+        details = getattr(usage, "completion_tokens_details", None)
+        rec = {"call_key": (meta or {}).get("call_key"), "model": self.model,
+               "served_model": getattr(resp, "model", None),
+               "finish_reason": resp.choices[0].finish_reason,
+               "prompt_tokens": getattr(usage, "prompt_tokens", None),
+               "completion_tokens": getattr(usage, "completion_tokens", None),
+               "reasoning_tokens": getattr(details, "reasoning_tokens", None),
+               "seconds": round(seconds, 2), "attempts": attempts, "dropped": list(dropped),
+               "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        with self._log_lock, open(self.call_log, "a") as fh:
+            fh.write(json.dumps(rec) + "\n")
 
 
 class MockLLM(LLMClient):

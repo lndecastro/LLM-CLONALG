@@ -111,6 +111,7 @@ def clonalg(evaluate: Callable[[Any], float],
     pop = pop[: cfg.pop_size]
     fit = [ev(x) for x in pop]
     gen = 0
+    clones_evaluated = clones_improving = 0  # clones better than their parent
     idle = 0  # generations without any evaluation (e.g., every LLM proposal rejected)
     while evals < cfg.max_evals and idle < 20:
         gen += 1
@@ -129,11 +130,13 @@ def clonalg(evaluate: Callable[[Any], float],
         clones = hypermutation(parents, [fit[i] for i in sel], f_norm_sel,
                                cfg.n_clones, ctx, rng)
         for i, cl in zip(sel, clones):
-            best_c, best_cf = None, np.inf
+            best_c, best_cf, parent_f = None, np.inf, fit[i]
             for c in cl:
                 if evals >= cfg.max_evals:
                     break
                 fc = ev(c)
+                clones_evaluated += 1
+                clones_improving += int(fc < parent_f)
                 if fc < best_cf:
                     best_c, best_cf = c, fc
             if best_c is not None and best_cf < fit[i]:
@@ -147,6 +150,7 @@ def clonalg(evaluate: Callable[[Any], float],
                 pop[i], fit[i] = x, ev(x)
         idle = idle + 1 if evals == evals_at_start else 0
     stats = hypermutation.stats.as_dict() if hasattr(hypermutation, "stats") else {}
+    stats.update(clones_evaluated=clones_evaluated, clones_improving=clones_improving)
     step_log = getattr(getattr(hypermutation, "stats", None), "step_log", [])
     return {"best_f": best_f, "best_x": best_x, "evals": evals, "generations": gen,
             "curve": curve, "stats": stats, "step_log": step_log,
