@@ -1,0 +1,25 @@
+\begin{table}[!t]
+\centering
+\caption{Parameter sensitivity, $D=10$, 15 runs: median error after 1000 evaluations. Each row changes one parameter of the default setting ($\rho=3$, $r_{\max}=\sigma_{\max}=0.5$, $m=5$). Symbols compare each setting with the default of the same algorithm (Wilcoxon rank-sum, $\alpha=0.05$, no correction): $+$ better, $-$ worse, $=$ no significant difference.}
+\label{tab:sensitivity}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llcccc}
+\toprule
+Algorithm & Setting & $f_1$ & $f_3$ & $f_{10}$ & $f_{15}$ \\
+\midrule
+LLM-CLONALG & default & 0.161 & 42.5 & 1.37e+04 & 76.8 \\
+ & $\rho=1$ & 0.096 $=$ & 33.7 $=$ & 1.94e+04 $=$ & 68.7 $+$ \\
+ & $\rho=5$ & 1.3 $-$ & 50.3 $=$ & 2.44e+04 $=$ & 80.8 $=$ \\
+ & $r_{\max}=0.25$ & 0.634 $-$ & 50.1 $=$ & 1.41e+04 $=$ & 70.8 $=$ \\
+ & $r_{\max}=1$ & 0.105 $=$ & 25.8 $+$ & 1.74e+04 $=$ & 81.0 $=$ \\
+ & $m=0$ & 1.1 $-$ & 61.2 $-$ & 1.93e+04 $=$ & 77.3 $=$ \\
+ & $m=10$ & 0.257 $=$ & 37.2 $=$ & 1.91e+04 $=$ & 64.6 $=$ \\
+\midrule
+CLONALG & default & 0.367 & 87.3 & 1.42e+04 & 89.1 \\
+ & $\rho=1$ & 8.4 $-$ & 118.9 $-$ & 8.18e+04 $-$ & 120.6 $-$ \\
+ & $\rho=5$ & 1.0 $-$ & 83.2 $=$ & 2.40e+04 $-$ & 78.8 $=$ \\
+ & $\sigma_{\max}=0.25$ & 0.178 $+$ & 77.9 $=$ & 1.02e+04 $=$ & 75.1 $=$ \\
+ & $\sigma_{\max}=1$ & 1.2 $-$ & 82.6 $=$ & 2.09e+04 $=$ & 95.1 $=$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
