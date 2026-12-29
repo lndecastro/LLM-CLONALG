@@ -21,7 +21,7 @@ import time
 
 def _run(args) -> int:
     from .experiment import make_configs, run_all
-    from .llm import PROVIDERS, CachedClient, MockLLM, OpenAIClient
+    from .llm import NRP_MODELS, PROVIDERS, CachedClient, MockLLM, OpenAIClient
 
     cont, binp = make_configs(args.profile)
     prov = PROVIDERS[args.provider]
@@ -39,10 +39,23 @@ def _run(args) -> int:
         if not os.environ.get(prov["key_env"]):
             print(f"{prov['key_env']} is not set", file=sys.stderr)
             return 2
+        study = args.profile == "models"
+        opts = {"reasoning_effort": prov.get("reasoning_effort")}
+        if study:
+            if args.provider == "nrp" and model not in NRP_MODELS:
+                print(f"{model} has no entry in NRP_MODELS", file=sys.stderr)
+                return 2
+            known = NRP_MODELS.get(model, {})
+            opts = {"reasoning_effort": known.get("reasoning_effort"),
+                    "extra_body": known.get("extra_body"), "strict": True,
+                    "call_log": os.path.join(args.out, "calls.jsonl")}
+            print(f"{model}: expected checkpoint {known.get('checkpoint')}", flush=True)
         inner = OpenAIClient(model=model, temperature=args.temperature, max_tokens=args.max_tokens,
                              base_url=prov["base_url"], key_env=prov["key_env"],
-                             timeout=prov.get("timeout", 120.0),
-                             reasoning_effort=prov.get("reasoning_effort"))
+                             timeout=prov.get("timeout", 120.0), **opts)
+        if study:
+            from .models_study import check_model
+            print(check_model(inner), flush=True)
         t0 = time.time()
         inner.complete([{"role": "user", "content": 'Reply with the JSON {"ok": true}'}])
         print(f"test call ok ({time.time() - t0:.1f} s)", flush=True)
@@ -88,11 +101,18 @@ def _report(args) -> int:
     return 0
 
 
+def _report_models(args) -> int:
+    from .models_study import write_report
+    print(write_report(args.root, args.controls, args.out))
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m llm_clonalg")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run (or resume) the experiments")
-    r.add_argument("--profile", default="paper", choices=["smoke", "pilot", "paper", "controls", "sensitivity"])
+    r.add_argument("--profile", default="paper", choices=["smoke", "pilot", "paper", "controls", "sensitivity",
+                                                             "models", "models-controls"])
     r.add_argument("--provider", default="nrp", choices=["openai", "nrp"])
     r.add_argument("--model", default=None)
     r.add_argument("--out", required=True)
@@ -102,10 +122,16 @@ def main(argv=None) -> int:
     r.add_argument("--heartbeat", type=float, default=300.0, help="seconds between status lines")
     r.set_defaults(func=_run)
     q = sub.add_parser("report", help="build tables and figures from saved runs")
-    q.add_argument("--profile", default="paper", choices=["smoke", "pilot", "paper", "controls", "sensitivity"])
+    q.add_argument("--profile", default="paper", choices=["smoke", "pilot", "paper", "controls", "sensitivity",
+                                                             "models", "models-controls"])
     q.add_argument("--out", required=True)
     q.add_argument("--extra", nargs="*", help="other result folders to include (e.g., controls)")
     q.set_defaults(func=_report)
+    m = sub.add_parser("report-models", help="tables and figure of the multi-model study")
+    m.add_argument("--root", required=True, help="folder with one result folder per model")
+    m.add_argument("--controls", required=True, help="result folder of profile models-controls")
+    m.add_argument("--out", required=True)
+    m.set_defaults(func=_report_models)
     args = p.parse_args(argv)
     return args.func(args)
 

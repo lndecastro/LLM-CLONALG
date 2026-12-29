@@ -1,0 +1,57 @@
+# Multi-model study (CEC 2027): LLM-CLONALG with four models hosted by NRP, 5,400 queries each.
+# One pod runs the four models side by side, because the results volume can be mounted by one
+# pod at a time. NRP allows 8 to 16 simultaneous requests per user for each of these models.
+# If the pod is restarted, the Job resumes from /data/cec2027/<model>/runs.jsonl. An outage of a
+# model makes its runs wait or be repeated; it never replaces LLM clones by Gaussian ones.
+# The code is pinned to one commit, so later changes to main do not affect a running study.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: llm-clonalg-models
+spec:
+  backoffLimit: 10
+  activeDeadlineSeconds: 1123200   # 13 days; NRP purges workloads after 2 weeks
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: run
+          image: python:3.11-slim
+          command: ["bash", "-c"]
+          args:
+            - |
+              pip install -q --no-cache-dir \
+                https://github.com/lndecastro/LLM-CLONALG/archive/329d02cda354fd3f25cac0496f7c50d8f1d09e08.tar.gz || exit 1
+              pids=""
+              for m in gpt-oss qwen gemma deepseek; do
+                python -m llm_clonalg run --profile models --provider nrp --model $m \
+                  --out /data/cec2027/$m --max-tokens 16384 --workers 8 --heartbeat 600 &
+                pids="$pids $!"
+              done
+              status=0
+              for p in $pids; do wait $p || status=1; done
+              exit $status
+          env:
+            - name: NRP_LLM_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nrp-llm-token
+                  key: NRP_LLM_TOKEN
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: MPLBACKEND
+              value: "Agg"
+          resources:
+            requests:
+              cpu: "1"
+              memory: 3Gi
+            limits:
+              cpu: "1200m"
+              memory: 3600Mi
+          volumeMounts:
+            - name: results
+              mountPath: /data
+      volumes:
+        - name: results
+          persistentVolumeClaim:
+            claimName: llm-clonalg-results

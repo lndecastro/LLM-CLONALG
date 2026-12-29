@@ -117,6 +117,17 @@ PROFILES = {
         continuous=dict(function_ids=(1, 3, 10, 15), dims=(10,), runs=15,
                         algorithms=tuple(SENSITIVITY_CLASSICAL + SENSITIVITY_LLM)),
         binpacking=None),
+    # Multi-model study (CEC 2027): the same algorithm with one LLM per result folder. New
+    # problem instance and new seeds, so no run is shared with the paper profile. All models
+    # and controls start each run from the same initial population. 5,400 queries per model.
+    "models": dict(
+        continuous=dict(function_ids=(1, 3, 10, 15), dims=(10,), runs=30, instance=2,
+                        seed=500_000, algorithms=("LLM-CLONALG",)),
+        binpacking=None),
+    "models-controls": dict(
+        continuous=dict(function_ids=(1, 3, 10, 15), dims=(10,), runs=30, instance=2,
+                        seed=500_000, algorithms=("CLONALG", "RANDOM-BUDGET")),
+        binpacking=None),
 }
 
 
